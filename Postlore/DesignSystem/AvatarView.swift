@@ -167,51 +167,51 @@ enum CharacterRenderer {
             return
         case .hoodie:
             // A hood and torso garment
-            var torso = Path(roundedRect: CGRect(x: 50, y: 86, width: 100, height: 60), cornerRadius: 16, style: .continuous)
+            let torso = Path(roundedRect: CGRect(x: 50, y: 86, width: 100, height: 60), cornerRadius: 16, style: .continuous)
             ctx.fill(torso, with: .color(Color(hex: 0x6B7EFF)))
             ctx.stroke(torso, with: .color(p.line), lineWidth: 2.6)
-            var hood = Path(roundedRect: CGRect(x: 64, y: 58, width: 72, height: 40), cornerRadius: 18, style: .continuous)
+            let hood = Path(roundedRect: CGRect(x: 64, y: 58, width: 72, height: 40), cornerRadius: 18, style: .continuous)
             ctx.stroke(hood, with: .color(p.line), lineWidth: 2.2)
         case .graphicTee:
-            var tee = Path(roundedRect: CGRect(x: 56, y: 92, width: 88, height: 52), cornerRadius: 12, style: .continuous)
+            let tee = Path(roundedRect: CGRect(x: 56, y: 92, width: 88, height: 52), cornerRadius: 12, style: .continuous)
             ctx.fill(tee, with: .color(Color(hex: 0xFFFFFF)))
             ctx.stroke(tee, with: .color(p.line), lineWidth: 2.2)
             ctx.fill(starPath(center: CGPoint(x: 100, y: 116), radius: 7, rotation: 0), with: .color(PL.violet))
         case .varsityJacket:
-            var jacket = Path(roundedRect: CGRect(x: 54, y: 86, width: 92, height: 64), cornerRadius: 14, style: .continuous)
+            let jacket = Path(roundedRect: CGRect(x: 54, y: 86, width: 92, height: 64), cornerRadius: 14, style: .continuous)
             ctx.fill(jacket, with: .color(Color(hex: 0xFF8FD3)))
             ctx.stroke(jacket, with: .color(p.line), lineWidth: 2.6)
             ctx.stroke(Path(roundedRect: CGRect(x: 54, y: 86, width: 92, height: 64), cornerRadius: 14, style: .continuous), with: .color(Color.white.opacity(0.4)), lineWidth: 3)
         case .babyTee:
-            var tee = Path(roundedRect: CGRect(x: 60, y: 98, width: 80, height: 44), cornerRadius: 10, style: .continuous)
+            let tee = Path(roundedRect: CGRect(x: 60, y: 98, width: 80, height: 44), cornerRadius: 10, style: .continuous)
             ctx.fill(tee, with: .color(Color(hex: 0xFFD27A)))
             ctx.stroke(tee, with: .color(p.line), lineWidth: 2.2)
         case .zipUp:
-            var zip = Path(roundedRect: CGRect(x: 56, y: 90, width: 88, height: 58), cornerRadius: 12, style: .continuous)
+            let zip = Path(roundedRect: CGRect(x: 56, y: 90, width: 88, height: 58), cornerRadius: 12, style: .continuous)
             ctx.fill(zip, with: .color(Color(hex: 0xB3D3FA)))
             ctx.stroke(zip, with: .color(p.line), lineWidth: 2.2)
             var seam = Path(); seam.move(to: CGPoint(x: 100, y: 90)); seam.addLine(to: CGPoint(x: 100, y: 148))
             ctx.stroke(seam, with: .color(p.line), lineWidth: 2)
         case .spaceSuit:
-            var suit = Path(roundedRect: CGRect(x: 48, y: 84, width: 104, height: 70), cornerRadius: 18, style: .continuous)
+            let suit = Path(roundedRect: CGRect(x: 48, y: 84, width: 104, height: 70), cornerRadius: 18, style: .continuous)
             ctx.fill(suit, with: .color(Color(hex: 0xE7DEFF)))
             ctx.stroke(suit, with: .color(p.line), lineWidth: 2.6)
             ctx.fill(Path(ellipseIn: CGRect(x: 86, y: 106, width: 28, height: 20)), with: .color(PL.sky))
         case .pufferVest:
-            var vest = Path(roundedRect: CGRect(x: 58, y: 92, width: 84, height: 50), cornerRadius: 12, style: .continuous)
+            let vest = Path(roundedRect: CGRect(x: 58, y: 92, width: 84, height: 50), cornerRadius: 12, style: .continuous)
             ctx.fill(vest, with: .color(Color(hex: 0xFFCB3D)))
             ctx.stroke(vest, with: .color(p.line), lineWidth: 2.4)
             for y in stride(from: 104, through: 132, by: 12) {
                 ctx.stroke(Path(CGRect(x: 60, y: CGFloat(y), width: 80, height: 0)), with: .color(p.line.opacity(0.5)), lineWidth: 2)
             }
         case .tennisDress:
-            var bodice = Path(roundedRect: CGRect(x: 60, y: 90, width: 80, height: 46), cornerRadius: 12, style: .continuous)
+            let bodice = Path(roundedRect: CGRect(x: 60, y: 90, width: 80, height: 46), cornerRadius: 12, style: .continuous)
             ctx.fill(bodice, with: .color(Color(hex: 0xFFFFFF)))
             ctx.stroke(bodice, with: .color(p.line), lineWidth: 2.2)
             var skirt = Path(); skirt.move(to: CGPoint(x: 60, y: 134)); skirt.addQuadCurve(to: CGPoint(x: 140, y: 134), control: CGPoint(x: 100, y: 156))
             ctx.stroke(skirt, with: .color(p.line), lineWidth: 2)
         case .oversizedSweater:
-            var sw = Path(roundedRect: CGRect(x: 48, y: 86, width: 104, height: 68), cornerRadius: 18, style: .continuous)
+            let sw = Path(roundedRect: CGRect(x: 48, y: 86, width: 104, height: 68), cornerRadius: 18, style: .continuous)
             ctx.fill(sw, with: .color(Color(hex: 0xB9DE1E)))
             ctx.stroke(sw, with: .color(p.line), lineWidth: 2.6)
         }
@@ -369,7 +369,7 @@ enum CharacterRenderer {
         case .smirk:
             var m = Path(); m.move(to: CGPoint(x: cx - 8, y: cy - 1)); m.addQuadCurve(to: CGPoint(x: cx + 9, y: cy - 3), control: CGPoint(x: cx + 2, y: cy + 7)); ctx.stroke(m, with: .color(eyeInk), style: StrokeStyle(lineWidth: 2.8, lineCap: .round))
         case .openHappy:
-            var r = CGRect(x: cx - 6, y: cy - 4, width: 12, height: 13); ctx.fill(Path(ellipseIn: r), with: .color(eyeInk))
+            let r = CGRect(x: cx - 6, y: cy - 4, width: 12, height: 13); ctx.fill(Path(ellipseIn: r), with: .color(eyeInk))
         case .surprised:
             ctx.fill(Path(ellipseIn: CGRect(x: cx - 4, y: cy - 6, width: 8, height: 12)), with: .color(eyeInk))
         case .pout:
