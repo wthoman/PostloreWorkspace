@@ -1,179 +1,330 @@
 import SwiftUI
 
-struct SettingsView: View {
+/// "You": your co-pilot, your setup, and your data. Every control here is Postlore's own.
+struct ProfileView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    var asSheet = false
     @State private var confirmDelete = false
     @State private var confirmReset: DemoScenario?
+    @State private var showMethod = false
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    Picker("Showing", selection: Binding(get: { model.mode }, set: { model.setMode($0) })) {
-                        Text("My posts").tag(DataMode.personal)
-                        Text("Demo journey").tag(DataMode.demo)
-                    }
-                    .pickerStyle(.segmented)
-                } header: {
-                    Text("Data")
-                } footer: {
-                    Text(model.isDemo
-                         ? "You're looking at made-up sample numbers. Your own posts are stored separately and untouched."
-                         : "Your posts are entered by you and stored only on this device. Postlore isn't connected to TikTok.")
-                }
-
-                Section(model.isDemo ? "Demo profile" : "Your profile") {
-                    Picker("Goal", selection: profileBinding(\.goal)) {
-                        ForEach(CreatorGoal.allCases) { Text($0.title).tag($0) }
-                    }
-                    Picker("Niche", selection: profileBinding(\.niche)) {
-                        ForEach(ContentNiche.allCases) { Text($0.title).tag($0) }
-                    }
-                    if model.profile.niche == .other {
-                        TextField("Describe your niche", text: profileBinding(\.customNiche))
-                    }
-                    Picker("Format", selection: profileBinding(\.format)) {
-                        ForEach(ContentFormat.allCases) { Text($0.title).tag($0) }
-                    }
-                    Button { model.sheet = .avatar } label: {
+            ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: Space.section) {
+                    if asSheet {
                         HStack {
-                            Text("Avatar").foregroundStyle(PL.ink)
+                            Text("Settings").font(.display(.largeTitle))
                             Spacer()
-                            AvatarView(config: model.profile.avatar, mood: .steady, animated: false).frame(width: 36)
+                            Button("Done") { dismiss() }.buttonStyle(ChunkyButtonStyle(tone: .white, fullWidth: false, compact: true))
+                        }
+                    } else {
+                        HStack {
+                            Text("You").font(.display(.largeTitle))
+                            Spacer()
+                            if model.isDemo { DemoBadge() }
                         }
                     }
+                    hero
+                    dataSection
+                    goalSection
+                    nicheSection
+                    formatSection
+                    paceSection.id("pace")
+                    if !model.isDemo { remindersSection }
+                    learnSection
+                    demoSection
+                    dangerSection.id("danger")
                 }
-
-                Section {
-                    Stepper("\(model.profile.schedule.postsPerWeek) post\(model.profile.schedule.postsPerWeek == 1 ? "" : "s") a week",
-                            value: profileBinding(\.schedule.postsPerWeek), in: 1...14)
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Usual posting days").font(.subheadline)
-                        FlowLayout(spacing: 6) {
-                            ForEach(Weekday.displayOrder) { day in
-                                let on = model.profile.schedule.preferredDays.contains(day)
-                                ChoiceChip(title: day.short, selected: on) {
-                                    model.updateProfile { p in
-                                        if on { p.schedule.preferredDays.remove(day) } else { p.schedule.preferredDays.insert(day) }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .padding(.vertical, 4)
-                    Toggle("Pause my schedule", isOn: profileBinding(\.schedule.isPaused))
-                } header: {
-                    Text("Posting schedule")
-                } footer: {
-                    Text("Pausing sets your journey to Docked on purpose. Nothing you've earned goes away. Postlore doesn't claim missed days affect how TikTok treats you.")
-                }
-
-                if !model.isDemo {
-                    Section {
-                        Toggle("Recap reminders", isOn: Binding(get: { model.personal.profile.notifications.recapReminders },
-                                                                set: { on in Task { await model.setRecapReminders(on) } }))
-                        Toggle("Posting-day reminders", isOn: Binding(get: { model.personal.profile.notifications.scheduleReminders },
-                                                                      set: { on in Task { await model.setScheduleReminders(on) } }))
-                        if model.personal.profile.notifications.scheduleReminders {
-                            Picker("Remind me at", selection: profileBinding(\.schedule.reminderHour)) {
-                                ForEach(6..<23) { h in Text(hourLabel(h)).tag(h) }
-                            }
-                        }
-                    } header: {
-                        Text("Notifications")
-                    } footer: {
-                        Text("Recap reminders nudge you 24 hours after a post goes live so you can add fresh numbers and read the recap. They don't mean Postlore fetched anything. Posting-day reminders follow the days above.")
-                    }
-                }
-
-                Section {
-                    NavigationLink("How Postlore reads your numbers") { MethodologyView() }
-                }
-
-                Section {
-                    ForEach(DemoScenario.allCases) { s in
-                        Button("Restart demo: \(s.title)") { confirmReset = s }
-                    }
-                } header: {
-                    Text("Demo")
-                } footer: {
-                    Text("“Brand-new creator” shows a recap that's still learning your baseline, plus one waiting for its recap.")
-                }
-
-                Section {
-                    Button("Delete my posts and Fuel", role: .destructive) { confirmDelete = true }
-                } footer: {
-                    Text("Removes everything you've entered from this device. Your setup choices stay. Demo data isn't affected.")
-                }
+                .foregroundStyle(PL.ink)
+                .padding(.horizontal, Space.margin)
+                .padding(.top, 8)
+                .padding(.bottom, 32)
             }
-            .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.fontWeight(.bold) } }
-            .confirmationDialog("Delete your posts and Fuel?", isPresented: $confirmDelete, titleVisibility: .visible) {
-                Button("Delete permanently", role: .destructive) { model.deletePersonalData() }
-            } message: {
-                Text("This can't be undone.")
-            }
-            .confirmationDialog("Restart the demo?", isPresented: Binding(get: { confirmReset != nil }, set: { if !$0 { confirmReset = nil } }),
-                                titleVisibility: .visible, presenting: confirmReset) { s in
-                Button("Restart as “\(s.title)”") {
-                    model.resetDemo(s)
-                    if !model.isDemo { model.setMode(.demo) }
-                    dismiss()
+            .scrollIndicators(.hidden)
+            .onAppear {
+                #if DEBUG
+                let args = ProcessInfo.processInfo.arguments
+                if let i = args.firstIndex(of: "-PLScroll"), i + 1 < args.count {
+                    let target = args[i + 1]
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { proxy.scrollTo(target, anchor: .top) }
                 }
-            } message: { _ in
-                Text("Sample posts, quests, and Fuel start fresh. Your own posts stay as they are.")
+                #endif
+            }
+            }
+            .background(StarCanvas())
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(isPresented: $showMethod) { MethodologyView() }
+        }
+        .chunkyConfirm($confirmDelete, title: "Delete your posts and Fuel?",
+                       message: "Everything you've entered leaves this device for good. Your setup stays. Demo data isn't touched.",
+                       confirm: "Delete for good") { model.deletePersonalData() }
+        .chunkyConfirm(Binding(get: { confirmReset != nil }, set: { if !$0 { confirmReset = nil } }),
+                       title: "Restart the demo?",
+                       message: "Sample posts, quests, and Fuel start fresh. Your own posts stay as they are.",
+                       confirm: "Restart demo", tone: .violet) {
+            if let s = confirmReset {
+                model.resetDemo(s)
+                if !model.isDemo { model.setMode(.demo) }
+                if asSheet { dismiss() }
             }
         }
     }
 
-    private func profileBinding<T>(_ keyPath: WritableKeyPath<CreatorProfile, T>) -> Binding<T> {
-        Binding(get: { model.profile[keyPath: keyPath] }, set: { v in model.updateProfile { $0[keyPath: keyPath] = v } })
+    // MARK: Hero
+
+    private var hero: some View {
+        let tried = model.data.attempts.filter(\.tried).count
+        return VStack(spacing: 16) {
+            HStack(alignment: .center, spacing: 8) {
+                ZStack {
+                    MascotBackdrop(blob: PL.lime, swoosh: PL.pink)
+                    AvatarView(config: model.profile.avatar, mood: .happy).padding(.horizontal, 16).offset(y: 8)
+                }
+                .frame(width: 150, height: 140)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Your co-pilot").font(.display(.title2)).foregroundStyle(.white)
+                    Text(model.profile.goal.title).font(.label(.subheadline)).foregroundStyle(.white.opacity(0.9))
+                    Text(model.profile.nicheLabel).font(.label(.subheadline)).foregroundStyle(.white.opacity(0.7))
+                }
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: 8) {
+                stat("\(model.data.totalFuel)", "Fuel", .sun)
+                stat("\(tried)", "Quests tried", .pink)
+                stat("\(model.data.posts.count)", "Posts", .sky)
+            }
+            Button("Customize your co-pilot") { model.sheet = .avatar }
+                .buttonStyle(.plLime)
+        }
+        .padding(16)
+        .background {
+            ZStack {
+                PL.violet
+                Canvas { ctx, size in
+                    for (x, y, r) in [(0.9, 0.12, 9.0), (0.62, 0.08, 5.0), (0.95, 0.5, 6.0), (0.08, 0.92, 5.0)] {
+                        ctx.fill(CharacterRenderer.sparkle(center: CGPoint(x: size.width * x, y: size.height * y), radius: r), with: .color(.white.opacity(0.5)))
+                    }
+                }
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(PL.violetLip, lineWidth: 2))
+        .background(RoundedRectangle(cornerRadius: 28, style: .continuous).fill(PL.violetLip).offset(y: 6))
+        .padding(.bottom, 6)
     }
 
-    private func hourLabel(_ h: Int) -> String {
-        var c = DateComponents()
-        c.hour = h
-        let d = Calendar.current.date(from: c) ?? Date()
-        return d.formatted(date: .omitted, time: .shortened)
+    private func stat(_ value: String, _ label: String, _ tone: Tone) -> some View {
+        VStack(spacing: 0) {
+            Text(value).font(.number(.title3)).monospacedDigit()
+            Text(label).font(.label(.caption)).lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .foregroundStyle(PL.ink)
+        .frame(maxWidth: .infinity, minHeight: 56)
+        .chunk(tone, radius: 16, lip: 3)
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: Sections
+
+    private var dataSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "Whose posts")
+            ChunkySegment(options: [(DataMode.personal, "My posts"), (DataMode.demo, "Demo journey")],
+                          selection: Binding(get: { model.mode }, set: { model.setMode($0) }))
+            Text(model.isDemo ? "Made-up sample numbers. Your own posts are kept separately and untouched."
+                 : "Entered by you, kept on this device. Postlore isn't connected to TikTok.")
+                .font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
+        }
+    }
+
+    private var goalSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "Your goal")
+            ForEach(Array(CreatorGoal.allCases.enumerated()), id: \.element) { i, goal in
+                ChoiceCard(title: goal.title, subtitle: goal.blurb, symbol: goal.symbol,
+                           selected: model.profile.goal == goal, tone: Tone.cycle[i % Tone.cycle.count]) {
+                    model.updateProfile { $0.goal = goal }
+                }
+            }
+        }
+    }
+
+    private var nicheSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "What you make")
+            FlowLayout(spacing: 8) {
+                ForEach(ContentNiche.allCases) { n in
+                    ChoiceChip(title: n.title, selected: model.profile.niche == n, tone: .pink) { model.updateProfile { $0.niche = n } }
+                }
+            }
+            if model.profile.niche == .other {
+                ChunkyField(label: "In a few words", placeholder: "Plant care, sneakers, chess…",
+                            text: Binding(get: { model.profile.customNiche }, set: { v in model.updateProfile { $0.customNiche = v } }))
+            }
+        }
+    }
+
+    private var formatSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "How you film")
+            FlowLayout(spacing: 8) {
+                ForEach(ContentFormat.allCases) { f in
+                    ChoiceChip(title: f.title, symbol: f.symbol, selected: model.profile.format == f, tone: .sky) { model.updateProfile { $0.format = f } }
+                }
+            }
+        }
+    }
+
+    private var paceSection: some View {
+        let s = model.profile.schedule
+        return VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "Posting pace")
+            Panel {
+                ChunkyStepper(value: Binding(get: { s.postsPerWeek }, set: { v in model.updateProfile { $0.schedule.postsPerWeek = v } }),
+                              range: 1...14, unit: { $0 == 1 ? "post a week" : "posts a week" })
+                    .frame(maxWidth: .infinity)
+                Rule()
+                Text("Days that usually work").font(.label(.subheadline))
+                FlowLayout(spacing: 6) {
+                    ForEach(Weekday.displayOrder) { day in
+                        let on = s.preferredDays.contains(day)
+                        ChoiceChip(title: day.short, selected: on, tone: .lime) {
+                            model.updateProfile { p in
+                                if on { p.schedule.preferredDays.remove(day) } else { p.schedule.preferredDays.insert(day) }
+                            }
+                        }
+                    }
+                }
+                Rule()
+                Toggle(isOn: Binding(get: { s.isPaused }, set: { v in model.updateProfile { $0.schedule.isPaused = v } })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Take a break").font(.label(.body))
+                        Text("Pauses your pace. Nothing you've earned goes away.").font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
+                    }
+                }
+                .toggleStyle(ChunkyToggleStyle())
+            }
+        }
+    }
+
+    private var remindersSection: some View {
+        let n = model.personal.profile.notifications
+        return VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "Nudges")
+            Panel {
+                Toggle(isOn: Binding(get: { n.recapReminders }, set: { on in Task { await model.setRecapReminders(on) } })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Recap is ready").font(.label(.body))
+                        Text("24 hours after a post goes live, so you can add fresh numbers.").font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
+                    }
+                }
+                .toggleStyle(ChunkyToggleStyle())
+                Rule()
+                Toggle(isOn: Binding(get: { n.scheduleReminders }, set: { on in Task { await model.setScheduleReminders(on) } })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Posting days").font(.label(.body))
+                        Text("On the days you picked above.").font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
+                    }
+                }
+                .toggleStyle(ChunkyToggleStyle())
+                if n.scheduleReminders {
+                    FlowLayout(spacing: 6) {
+                        ForEach([(9, "Morning"), (12, "Noon"), (15, "Afternoon"), (18, "Evening"), (21, "Night")], id: \.0) { hour, title in
+                            ChoiceChip(title: title, selected: model.profile.schedule.reminderHour == hour, tone: .sun) {
+                                model.updateProfile { $0.schedule.reminderHour = hour }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var learnSection: some View {
+        Button { showMethod = true } label: {
+            HStack(spacing: 14) {
+                IconSquare(symbol: "sparkles", tone: .sky, size: 46)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("How Postlore reads your numbers").font(.label(.body))
+                    Text("States, baselines, quests, privacy").font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
+                }
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(PL.ink)
+            .padding(14)
+        }
+        .buttonStyle(ChunkPress(tone: .white))
+    }
+
+    private var demoSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "Demo")
+            HStack(spacing: 10) {
+                ForEach(DemoScenario.allCases) { s in
+                    Button(s == .fullJourney ? "Full journey" : "New creator") { confirmReset = s }
+                        .buttonStyle(ChunkyButtonStyle(tone: .white, compact: true))
+                }
+            }
+            Text("Restart the sample from the start. “New creator” shows a recap that's still learning, plus one waiting to open.")
+                .font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
+        }
+    }
+
+    private var dangerSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button("Delete my posts and Fuel") { confirmDelete = true }
+                .buttonStyle(ChunkyButtonStyle(tone: .danger))
+            Text("Removes everything you've entered from this device. Your setup choices stay.")
+                .font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
+        }
     }
 }
 
 struct MethodologyView: View {
+    @Environment(\.dismiss) private var dismiss
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                item("Where the numbers come from",
-                     "You type them in from TikTok Studio, or you're viewing sample data in the demo. Postlore isn't connected to TikTok and never asks for your TikTok password. A pasted link is stored for reference and fetches nothing.")
-                item("Your usual",
-                     "Each post is compared with the median of up to 10 of your earlier posts. Never other creators, and never the post itself. Postlore uses the snapshot recorded closest to the same post age, and says so when they differ.")
-                item("Lore States",
-                     "Eclipse, Orbit, Galaxy, and Supernova come from one measure divided by your usual: under 0.70×, up to 1.25×, up to 2×, and above. These are Postlore's product defaults, not industry standards. With fewer than 5 earlier posts, you'll see “Learning your baseline” instead.")
-                item("Which measure",
-                     "Followers per 1K views for growing followers. Saves + shares per 1K views for credibility (a stand-in, not proof). Sales or link clicks per 1K views for sales. If those aren't available, views, with a note saying so.")
-                item("Recommendations",
-                     "Quests come from a small hand-written rules library, using only the numbers you entered. If you only enter views, Postlore won't guess about watch time. Suggestions are possibilities to test, not proof of what caused a result. No one outside TikTok can know exactly why a post was shown to more or fewer people.")
-                item("Recap timing",
-                     "Recaps open 24 hours after a post goes live. That's Postlore's timing, not a sign the numbers are final. Add a new snapshot anytime and update the recap.")
-                item("Privacy",
-                     "Everything stays on this device. There's no Postlore account and nothing is sent anywhere.")
+            VStack(alignment: .leading, spacing: 14) {
+                BackPill { dismiss() }
+                Text("How Postlore reads your numbers").font(.display(.largeTitle))
+                item("Where numbers come from", "sparkles", .lavender,
+                     "You type them in from TikTok Studio, or you're viewing the sample journey. Postlore isn't connected to TikTok and never asks for your password. A pasted link is saved for reference and fetches nothing.")
+                item("Your usual", "chart.bar.fill", .lime,
+                     "Each post is compared with the median of up to 10 of your earlier posts. Never other creators, and never the post itself. Snapshots recorded at a similar post age are preferred, and the recap says when they differ.")
+                item("Lore States", "moon.stars.fill", .pink,
+                     "Eclipse, Orbit, Galaxy, and Supernova come from one measure divided by your usual: under 0.70×, up to 1.25×, up to 2×, and beyond. These are Postlore's defaults, not industry standards. With fewer than 5 earlier posts you'll see “Learning” instead.")
+                item("Which measure", "target", .sky,
+                     "Followers per 1K views for growth. Saves and shares per 1K views for credibility, a stand-in rather than proof. Sales or clicks per 1K views for sales. If those aren't there, views, with a note.")
+                item("Quests", "flag.checkered", .sun,
+                     "Quests come from a small hand-written library and only use the numbers you entered. They're things to test, not proof of what caused a result. Nobody outside TikTok can see exactly why a post was shown to more or fewer people.")
+                item("Privacy", "lock.fill", .lavender,
+                     "Everything stays on this device. No account, nothing sent anywhere.")
             }
-            .padding(20)
+            .foregroundStyle(PL.ink)
+            .padding(.horizontal, Space.margin)
+            .padding(.top, 8)
+            .padding(.bottom, 32)
         }
-        .background(PL.paper.ignoresSafeArea())
-        .navigationTitle("How it works")
-        .navigationBarTitleDisplayMode(.inline)
+        .scrollIndicators(.hidden)
+        .background(StarCanvas())
+        .toolbar(.hidden, for: .navigationBar)
     }
 
-    private func item(_ title: String, _ body: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            DisplayText(title, style: .title3).accessibilityAddTraits(.isHeader)
-            Text(body).font(.body)
+    private func item(_ title: String, _ symbol: String, _ tone: Tone, _ body: String) -> some View {
+        Panel {
+            HStack(spacing: 12) {
+                IconSquare(symbol: symbol, tone: tone, size: 40)
+                Text(title).font(.display(.title3))
+            }
+            Text(body).font(.copy(.body)).foregroundStyle(PL.ink.opacity(0.85))
         }
     }
 }
 
 #Preview {
-    SettingsView().environment(AppModel.preview(.fullJourney))
+    ProfileView().environment(AppModel.preview(.fullJourney))
 }

@@ -7,17 +7,15 @@ struct QuestDetailView: View {
     @State private var acceptedTick = false
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if let quest = model.data.quest(questID) {
-                    content(quest)
-                } else {
-                    EmptyStateView(title: "This quest is gone", message: "The post it came from may have been deleted.")
-                }
+        VStack(spacing: 0) {
+            SheetHeader(title: "Quest") { dismiss() }
+            if let quest = model.data.quest(questID) {
+                content(quest)
+            } else {
+                Spacer()
+                EmptyStateView(title: "This quest is gone", message: "The post it came from may have been deleted.")
+                Spacer()
             }
-            .background(PL.paper.ignoresSafeArea())
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         .sensoryFeedback(.success, trigger: acceptedTick)
     }
@@ -26,26 +24,32 @@ struct QuestDetailView: View {
         let t = QuestLibrary.template(quest.templateID)
         let source = model.data.post(quest.sourcePostID)
         return ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
+            VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(quest.evidence == .learning ? "An experiment for your next post" : "A quest for your next post")
-                        .font(.label(.subheadline)).foregroundStyle(PL.ink.opacity(0.7))
+                    HStack {
+                        IconSquare(symbol: "flag.checkered", tone: .white, size: 44)
+                        Spacer()
+                        Text(quest.evidence == .learning ? "Experiment" : "Quest")
+                            .font(.system(.caption, design: .rounded, weight: .heavy))
+                            .padding(.horizontal, 10).padding(.vertical, 4)
+                            .chunk(.white, radius: 10, lip: 2)
+                    }
                     Text(t.title).font(.display(.largeTitle))
-                    Text(t.action).font(.title3)
+                    Text(t.action).font(.copy(.title3))
                 }
-                .padding(22)
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .foregroundStyle(PL.ink)
-                .background(TicketShape().fill(PL.lime))
+                .padding(20)
+                .chunk(.lime, radius: 28, lip: 6)
 
-                block("For example", t.example(for: model.profile.format, niche: model.profile.niche))
-                block("Why this one", quest.motivation + (source.map { " From your recap of “\($0.title)”." } ?? ""))
-                block("Afterward", t.compareAfter + " One post can't prove a change caused a result, but it's a useful signal.")
+                block("For example", "lightbulb.fill", .sun, t.example(for: model.profile.format, niche: model.profile.niche))
+                block("Why this one", "magnifyingglass", .lavender, quest.motivation + (source.map { " From your recap of “\($0.title)”." } ?? ""))
+                block("Afterward", "chart.bar.fill", .sky, t.compareAfter + " One post can't prove a change caused a result, but it's a useful signal.")
             }
             .padding(.horizontal, Space.margin)
-            .padding(.top, 4)
+            .padding(.top, 6)
             .padding(.bottom, 24)
         }
+        .scrollIndicators(.hidden)
         .safeAreaInset(edge: .bottom, spacing: 0) { actionBar(quest) }
     }
 
@@ -55,36 +59,39 @@ struct QuestDetailView: View {
         VStack(spacing: 6) {
             switch quest.status {
             case .accepted:
-                Button("I posted. Log it") { model.sheet = .addPost }
-                    .buttonStyle(.plInk)
-                Text("This is your active quest. We'll ask about it when you log your next post.")
-                    .font(.footnote).foregroundStyle(PL.inkSoft).multilineTextAlignment(.center)
+                Button("I posted. Log it") { model.sheet = .addPost }.buttonStyle(.plInk)
+                Text("Your active quest. We'll ask about it when you log your next post.")
+                    .font(.label(.footnote)).foregroundStyle(PL.inkSoft).multilineTextAlignment(.center)
             case .attempted:
                 let post = model.data.attempts.first { $0.questID == quest.id && $0.tried }.flatMap { model.data.post($0.postID) }
                 Text("You tried this\(post.map { " on “\($0.title)”" } ?? ""). That counts.")
-                    .font(.body.weight(.semibold))
-                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .font(.label(.body)).frame(maxWidth: .infinity, minHeight: 54).chunk(.lime, radius: 18, lip: 4)
             case .suggested, .replaced:
                 Button("Accept quest") {
                     withAnimation(.snappy) { model.acceptQuest(quest.id) }
                     acceptedTick.toggle()
                 }
-                .buttonStyle(.plInk)
+                .buttonStyle(.plLime)
                 Text(active.map { "Replaces “\(QuestLibrary.template($0.templateID).title)”. One quest at a time." }
                      ?? "Accepting is free. Trying it on a post earns Fuel.")
-                    .font(.footnote).foregroundStyle(PL.inkSoft).multilineTextAlignment(.center)
+                    .font(.label(.footnote)).foregroundStyle(PL.inkSoft).multilineTextAlignment(.center)
             }
         }
+        .foregroundStyle(PL.ink)
         .padding(.horizontal, Space.margin)
         .padding(.vertical, 10)
-        .background(PL.paper.overlay(alignment: .top) { Rule() })
+        .background(Color.white.overlay(alignment: .top) { Rectangle().fill(PL.whiteLip).frame(height: 2) }.ignoresSafeArea(edges: .bottom))
     }
 
-    private func block(_ title: String, _ text: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.display(.title3))
-            Text(text).font(.body).foregroundStyle(PL.ink.opacity(0.85)).fixedSize(horizontal: false, vertical: true)
+    private func block(_ title: String, _ symbol: String, _ tone: Tone, _ text: String) -> some View {
+        Panel {
+            HStack(spacing: 12) {
+                IconSquare(symbol: symbol, tone: tone, size: 40)
+                Text(title).font(.display(.title3))
+            }
+            Text(text).font(.copy(.body)).foregroundStyle(PL.ink.opacity(0.88)).fixedSize(horizontal: false, vertical: true)
         }
+        .foregroundStyle(PL.ink)
     }
 }
 

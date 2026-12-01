@@ -4,11 +4,25 @@ import Charts
 /// Opens a post's recap, or its pending state if the recap isn't ready yet.
 struct PostDetailView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
     let postID: UUID
     @State private var confirmDelete = false
 
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
+            HStack {
+                BackPill { dismiss() }
+                Spacer()
+                if model.data.post(postID) != nil {
+                    Button("Update") { model.sheet = .editPost(postID) }
+                        .buttonStyle(ChunkyButtonStyle(tone: .white, fullWidth: false, compact: true))
+                    Button("Delete") { confirmDelete = true }
+                        .buttonStyle(ChunkyButtonStyle(tone: .white, fullWidth: false, compact: true))
+                }
+            }
+            .padding(.horizontal, Space.margin)
+            .padding(.vertical, 6)
+
             if let post = model.data.post(postID) {
                 if let recap = model.recap(for: postID) {
                     RecapView(recap: recap)
@@ -16,30 +30,36 @@ struct PostDetailView: View {
                     PendingRecapView(post: post)
                 }
             } else {
+                Spacer()
                 EmptyStateView(title: "This post was removed", message: "It isn't in your history anymore.")
+                Spacer()
             }
         }
-        .background(PL.paper.ignoresSafeArea())
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(PL.paper, for: .navigationBar)
-        .toolbar {
-            if model.data.post(postID) != nil {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Button { model.sheet = .editPost(postID) } label: { Label("Update numbers", systemImage: "square.and.pencil") }
-                        Button(role: .destructive) { confirmDelete = true } label: { Label("Delete post", systemImage: "trash") }
-                    } label: {
-                        Image(systemName: "ellipsis").font(.body.weight(.semibold)).frame(width: 44, height: 44)
-                    }
-                    .accessibilityLabel("Post options")
-                }
-            }
+        .background(StarCanvas())
+        .toolbar(.hidden, for: .navigationBar)
+        .chunkyConfirm($confirmDelete, title: "Delete this post?",
+                       message: "Its numbers and recap will be removed. Fuel you've earned stays.",
+                       confirm: "Delete post") {
+            model.deletePost(postID)
+            dismiss()
         }
-        .confirmationDialog("Delete this post?", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Delete post", role: .destructive) { model.deletePost(postID) }
-        } message: {
-            Text("Its numbers and recap will be removed. Fuel you've earned stays.")
-        }
+    }
+}
+
+/// A scene framed as a chunk: clipped art, tonal rim, raised lip.
+struct SceneFrame<Content: View>: View {
+    let outcome: RecapOutcome?
+    var radius: CGFloat = 30
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        let st = SceneStyle.forOutcome(outcome)
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        content
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(st.ground, lineWidth: 2))
+            .background(shape.fill(st.ground).offset(y: 6))
+            .padding(.bottom, 6)
     }
 }
 
@@ -53,37 +73,31 @@ struct PendingRecapView: View {
         let at = Analytics.recapAvailableAt(post, config: model.config)
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                AvatarScene(avatar: model.profile.avatar, outcome: nil, characterHeight: 0.58)
-                    .frame(height: 280)
-                    .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-                Text(post.title).font(.label(.subheadline)).foregroundStyle(PL.inkSoft)
-                Text("Your recap opens \(Fmt.relative(at, now: model.now)).")
-                    .font(.display(.title))
+                SceneFrame(outcome: nil) {
+                    AvatarScene(avatar: model.profile.avatar, outcome: nil, characterHeight: 0.58).frame(height: 280)
+                }
+                Text(post.title).font(.label(.subheadline)).foregroundStyle(PL.violet)
+                Text("Your recap opens \(Fmt.relative(at, now: model.now)).").font(.display(.title))
                 Text("Postlore waits 24 hours so every post is compared at a similar age. It's our timing, not a sign your numbers are final.")
-                    .font(.body).foregroundStyle(PL.ink.opacity(0.82))
+                    .font(.copy(.body)).foregroundStyle(PL.ink.opacity(0.85))
                 if let m = post.latestMetrics, let snap = post.latestSnapshot {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(Fmt.count(m.views)).font(.display(.title)).monospacedDigit()
-                        Text("views so far, recorded \(Fmt.relative(snap.recordedAt, now: model.now))")
-                            .font(.subheadline).foregroundStyle(PL.inkSoft)
-                    }
-                    .padding(.top, 4)
-                }
-                VStack(spacing: 10) {
-                    Button("Update numbers") { model.sheet = .editPost(post.id) }
-                        .buttonStyle(model.isDemo ? .plQuiet : .plInk)
-                    if model.isDemo {
-                        Button("Skip ahead a day") { withAnimation { model.skipAheadOneDay() } }
-                            .buttonStyle(.plInk)
-                        Text("Demo only. Moves the sample clock forward so you can read the recap now.")
-                            .font(.footnote).foregroundStyle(PL.inkSoft)
+                    HStack(spacing: 12) {
+                        MetricTile(symbol: "play.fill", value: Fmt.count(m.views), label: "Views so far", tone: .sky)
+                        MetricTile(symbol: "clock.fill", value: Fmt.relative(snap.recordedAt, now: model.now), label: "Last recorded", tone: .lavender)
                     }
                 }
-                .padding(.top, 8)
+                Button("Update numbers") { model.sheet = .editPost(post.id) }.buttonStyle(model.isDemo ? .plQuiet : .plLime)
+                if model.isDemo {
+                    Button("Skip ahead a day") { withAnimation { model.skipAheadOneDay() } }.buttonStyle(.plLime)
+                    Text("Demo only. Moves the sample clock forward so you can read the recap now.")
+                        .font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
+                }
             }
+            .foregroundStyle(PL.ink)
             .padding(.horizontal, Space.margin)
             .padding(.bottom, 24)
         }
+        .scrollIndicators(.hidden)
     }
 }
 
@@ -96,25 +110,27 @@ struct RecapView: View {
     @State private var entrance: CGFloat = 0
     @State private var textIn = false
     @State private var acceptedTick = false
+    @State private var open: Set<String> = []
 
     private var outcome: RecapOutcome { recap.record.outcome }
     private var input: ClassificationInput { recap.input }
 
     var body: some View {
-        Group {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: Space.section) {
                     opening
-                    if recap.post.recapIsOutdated { outdatedNote.padding(.top, 20) }
-                    usualSection.id("usual").padding(.top, Space.section)
-                    bestSection.id("best").padding(.top, Space.section)
-                    suggestSection.id("suggest").padding(.top, Space.section)
-                    nextMoveSection.id("move").padding(.top, Space.section)
-                    if let checkIn = recap.checkIn { checkInSection(checkIn).id("checkin").padding(.top, Space.section) }
-                    detailsSection.id("details").padding(.top, Space.section)
+                    if recap.post.recapIsOutdated { outdatedNote }
+                    usualSection.id("usual")
+                    bestSection.id("best")
+                    suggestSection.id("suggest")
+                    nextMoveSection.id("move")
+                    if let checkIn = recap.checkIn { checkInSection(checkIn).id("checkin") }
+                    detailsSection.id("details")
                 }
+                .foregroundStyle(PL.ink)
                 .padding(.horizontal, Space.margin)
+                .padding(.top, 4)
                 .padding(.bottom, 32)
             }
             .scrollIndicators(.hidden)
@@ -129,64 +145,78 @@ struct RecapView: View {
                 #endif
             }
         }
-        }
         .onAppear(perform: reveal)
-        .sensoryFeedback(.impact(weight: .light), trigger: textIn)
+        .sensoryFeedback(.impact(weight: .medium), trigger: textIn)
         .sensoryFeedback(.success, trigger: acceptedTick)
     }
 
-    /// Composed reveal: the environment is there, the character steps in, then the words settle.
     private func reveal() {
         guard entrance == 0 else { return }
         if reduceMotion {
             entrance = 1; textIn = true
         } else {
-            withAnimation(.spring(duration: 0.6, bounce: 0.22).delay(0.1)) { entrance = 1 }
-            withAnimation(.easeOut(duration: 0.45).delay(0.35)) { textIn = true }
+            withAnimation(.spring(duration: 0.6, bounce: 0.3).delay(0.1)) { entrance = 1 }
+            withAnimation(.spring(duration: 0.5, bounce: 0.4).delay(0.35)) { textIn = true }
         }
     }
 
     // MARK: Opening
 
     private var opening: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            AvatarScene(avatar: model.profile.avatar, outcome: outcome, characterHeight: 0.6, groundLevel: 0.84, entrance: entrance)
-                .frame(height: 320)
-                .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-                .accessibilityElement()
-                .accessibilityLabel("Your co-pilot, \(AvatarMood.forOutcome(outcome).description)")
+        VStack(alignment: .leading, spacing: 16) {
+            SceneFrame(outcome: outcome) {
+                AvatarScene(avatar: model.profile.avatar, outcome: outcome, characterHeight: 0.56, groundLevel: 0.86, entrance: entrance,
+                            motifAnchor: CGPoint(x: 0.84, y: 0.5))
+                    .frame(height: 360)
+                    .overlay(alignment: .topLeading) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(outcome.loreState == nil ? "Your post is" : "Your post entered").font(.label(.subheadline))
+                            Text(stateWord)
+                                .font(.system(size: 56, weight: .black, design: .rounded))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.5)
+                        }
+                        .foregroundStyle(SceneStyle.forOutcome(outcome).onSky)
+                        .padding(20)
+                        .opacity(textIn ? 1 : 0)
+                        .scaleEffect(textIn ? 1 : 0.85, anchor: .topLeading)
+                    }
+            }
+            .accessibilityElement()
+            .accessibilityLabel("Your post entered \(stateWord). Your co-pilot is \(AvatarMood.forOutcome(outcome).description).")
 
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     Text(recap.post.title).lineLimit(1)
                     Text("·")
                     Text(Fmt.day(recap.post.publishedAt, tz: model.profile.schedule.timeZone))
                     if recap.post.source == .sample { Text("· Sample") }
                 }
                 .font(.label(.subheadline))
-                .foregroundStyle(PL.inkSoft)
-
-                Text(headline)
-                    .font(.display(.largeTitle))
-                    .foregroundStyle(PL.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(line)
-                    .font(.body)
-                    .foregroundStyle(PL.ink.opacity(0.82))
-                    .fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(PL.violet)
+                Text(headline).font(.display(.title)).fixedSize(horizontal: false, vertical: true)
+                Text(line).font(.copy(.body)).foregroundStyle(PL.ink.opacity(0.85)).fixedSize(horizontal: false, vertical: true)
                 if let prev = recap.record.previousOutcome {
-                    Text("Updated with newer numbers. It was \(prev.label) before.")
-                        .font(.footnote).foregroundStyle(PL.inkSoft)
+                    Text("Updated with newer numbers. It was \(prev.label) before.").font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
                 }
             }
-            .opacity(textIn ? 1 : 0)
-            .offset(y: textIn ? 0 : 8)
+        }
+    }
+
+    private var stateWord: String {
+        switch outcome {
+        case .state(let s): s.title
+        case .learningBaseline: "Learning"
+        case .insufficientData: "Uncharted"
         }
     }
 
     private var headline: String {
         switch outcome {
-        case .state(let s): "Your post entered \(s.title)."
+        case .state(.eclipse): "A quiet one, and that's okay."
+        case .state(.orbit): "Steady, right in your range."
+        case .state(.galaxy): "This one reached past your usual."
+        case .state(.supernova): "Way past your usual. Let's learn why."
         case .learningBaseline: "Postlore is still learning your usual."
         case .insufficientData: "There's nothing fair to compare yet."
         }
@@ -194,7 +224,10 @@ struct RecapView: View {
 
     private var line: String {
         switch outcome {
-        case .state(let s): s.line
+        case .state(.eclipse): "This post landed below your usual range. Here's what the numbers say and one thing to try next."
+        case .state(.orbit): "Right inside your usual range. Steady is useful: it means your format works."
+        case .state(.galaxy): "Above your usual range. Worth knowing what made the difference."
+        case .state(.supernova): "Far above your usual range. Let's pin down what lit it up."
         case .learningBaseline(let have, let need):
             "Lore States start after \(need) posts. You have \(have) earlier post\(have == 1 ? "" : "s"). Here's what this one shows so far."
         case .insufficientData:
@@ -203,67 +236,50 @@ struct RecapView: View {
     }
 
     private var outdatedNote: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "arrow.triangle.2.circlepath").font(.body.weight(.semibold)).padding(.top, 2)
-            VStack(alignment: .leading, spacing: 8) {
-                Text("You've added newer numbers.").font(.body.weight(.semibold))
-                Text("This recap stays as it was until you update it, so your history doesn't shift on its own.")
-                    .font(.subheadline).foregroundStyle(PL.inkSoft)
-                Button("Update recap") { withAnimation { model.updateRecap(recap.post.id) } }
-                    .buttonStyle(PLButtonStyle(kind: .ink, fullWidth: false))
-            }
+        Panel(tone: .sun) {
+            Text("You've added newer numbers.").font(.label(.body))
+            Text("This recap stays as it was until you update it, so your history doesn't shift on its own.").font(.copy(.subheadline))
+            Button("Update recap") { withAnimation { model.updateRecap(recap.post.id) } }
+                .buttonStyle(ChunkyButtonStyle(tone: .white, fullWidth: false, compact: true))
         }
-        .padding(16)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(PL.surface))
     }
 
     // MARK: Compared with your usual
 
     private var usualSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             SectionHeader(title: "Compared with your usual")
-            VStack(alignment: .leading, spacing: 6) {
+            Panel {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text(input.ratio.map(Fmt.multiplier) ?? Fmt.value(input.currentValue, for: input.metric))
-                        .font(.system(size: 52, weight: .bold, design: .serif))
+                        .font(.system(size: 54, weight: .black, design: .rounded))
                         .monospacedDigit()
-                        .minimumScaleFactor(0.7)
+                        .lineLimit(1)
+                        .fixedSize()
                     Text(input.ratio == nil ? input.metric.shortTitle : "your usual \(input.metric.shortTitle)")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(PL.inkSoft)
+                        .font(.label(.subheadline)).foregroundStyle(PL.inkSoft)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 switch outcome {
                 case .state:
                     Text("\(Fmt.value(input.currentValue, for: input.metric)) on this post, against a usual \(Fmt.value(input.baselineValue ?? 0, for: input.metric)).")
-                        .font(.body)
+                        .font(.copy(.body))
                 case .learningBaseline(let have, let need):
-                    SegmentedProgress(filled: have, total: need).frame(maxWidth: 220).padding(.vertical, 4)
+                    SegmentedProgress(filled: have, total: need)
                     Text(have == 0 ? "Your first post sets the starting point."
                          : "Your \(have) earlier post\(have == 1 ? "" : "s") averaged \(Fmt.value(input.baselineValue ?? 0, for: input.metric)). Too few to call it a pattern.")
-                        .font(.body)
+                        .font(.copy(.body))
                 case .insufficientData:
                     EmptyView()
                 }
-                Text(baselineNote).font(.footnote).foregroundStyle(PL.inkSoft).padding(.top, 2)
-                if let note = input.fallbackNote {
-                    Text(note).font(.footnote).foregroundStyle(PL.inkSoft)
-                }
-                if let proxy = input.metric.proxyNote {
-                    Text(proxy).font(.footnote).foregroundStyle(PL.inkSoft)
-                }
+                Text(baselineNote).font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
+                if let note = input.fallbackNote { Text(note).font(.copy(.footnote)).foregroundStyle(PL.inkSoft) }
+                if let proxy = input.metric.proxyNote { Text(proxy).font(.copy(.footnote)).foregroundStyle(PL.inkSoft) }
             }
             .accessibilityElement(children: .combine)
 
-            if !recap.secondary.isEmpty {
-                VStack(spacing: 0) {
-                    ForEach(Array(recap.secondary.enumerated()), id: \.offset) { _, c in
-                        Rule()
-                        ComparisonRow(comparison: c)
-                    }
-                    Rule()
-                }
-                .padding(.top, 4)
+            ForEach(Array(recap.secondary.enumerated()), id: \.offset) { i, c in
+                ComparisonRow(comparison: c, tone: [Tone.lime, .pink, .sky][i % 3])
             }
         }
     }
@@ -281,20 +297,20 @@ struct RecapView: View {
     // MARK: Compared with your best
 
     private var bestSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             SectionHeader(title: "Compared with your best")
-            if let best = recap.best {
-                let maxV = max(best.value, best.current, 0.0001)
-                VStack(alignment: .leading, spacing: 12) {
-                    BarLine(label: "This post", value: best.current, max: maxV, text: Fmt.value(best.current, for: best.metric), highlight: true)
-                    BarLine(label: best.post.title, value: best.value, max: maxV, text: Fmt.value(best.value, for: best.metric), highlight: false)
+            Panel {
+                if let best = recap.best {
+                    let maxV = max(best.value, best.current, 0.0001)
+                    BarLine(label: "This post", value: best.current, max: maxV, text: Fmt.value(best.current, for: best.metric), tone: .violet)
+                    BarLine(label: best.post.title, value: best.value, max: maxV, text: Fmt.value(best.value, for: best.metric), tone: .sun)
+                    Text(best.isNewBest ? "Your new best on this measure."
+                         : "\(Fmt.percent(best.value > 0 ? best.current / best.value : 0)) of your best. Best posts show what's possible, not what's expected.")
+                        .font(.copy(.body))
+                    Text("Best means \(best.metric.bestMeaning).").font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
+                } else {
+                    Text("No earlier post to compare with yet. This one sets the bar.").font(.copy(.body))
                 }
-                Text(best.isNewBest ? "This is your new best on this measure."
-                     : "\(Fmt.percent(best.value > 0 ? best.current / best.value : 0)) of your best. Best posts show what's possible, not what's expected.")
-                    .font(.body)
-                Text("Best means \(best.metric.bestMeaning).").font(.footnote).foregroundStyle(PL.inkSoft)
-            } else {
-                Text("No earlier post to compare with yet. This one sets the bar.").font(.body).foregroundStyle(PL.inkSoft)
             }
         }
         .accessibilityElement(children: .combine)
@@ -303,20 +319,20 @@ struct RecapView: View {
     // MARK: What the numbers suggest
 
     private var suggestSection: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
             SectionHeader(title: "What the numbers suggest")
             ForEach(Array(recap.insights.enumerated()), id: \.offset) { i, text in
-                HStack(alignment: .firstTextBaseline, spacing: 14) {
+                HStack(alignment: .top, spacing: 14) {
                     Text("\(i + 1)")
-                        .font(.display(.title3))
-                        .foregroundStyle(SceneStyle.forOutcome(outcome).mark)
-                        .frame(width: 18, alignment: .leading)
+                        .font(.number(.headline))
+                        .frame(width: 34, height: 32)
+                        .chunk([Tone.lavender, .pink, .sky][i % 3], radius: 17, lip: 3)
                         .accessibilityHidden(true)
-                    Text(text).font(.body).fixedSize(horizontal: false, vertical: true)
+                    Text(text).font(.copy(.body)).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Text("These are possibilities drawn from your own numbers. No one outside TikTok can see exactly why a post was shown to more or fewer people.")
-                .font(.footnote).foregroundStyle(PL.inkSoft)
+            Text("Possibilities from your own numbers. Nobody outside TikTok can see exactly why a post was shown to more or fewer people.")
+                .font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
         }
     }
 
@@ -325,40 +341,35 @@ struct RecapView: View {
     @ViewBuilder private var nextMoveSection: some View {
         if let quest = recap.quest {
             let t = QuestLibrary.template(quest.templateID)
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 12) {
                 SectionHeader(title: "Your next move", trailing: quest.evidence == .learning ? "An experiment" : nil)
                 Button { model.sheet = .quest(quest.id) } label: {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(t.title).font(.display(.title2)).multilineTextAlignment(.leading)
-                        Text(t.action).font(.body).multilineTextAlignment(.leading)
-                        Text(quest.motivation).font(.subheadline).foregroundStyle(PL.ink.opacity(0.7)).multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
                         HStack {
-                            questStatus(quest)
+                            IconSquare(symbol: "flag.checkered", tone: .white, size: 40)
                             Spacer()
-                            LinkLabel(title: "See an example")
+                            switch quest.status {
+                            case .accepted: Text("Active").font(.system(.caption, design: .rounded, weight: .heavy)).padding(.horizontal, 9).padding(.vertical, 3).chunk(.white, radius: 10, lip: 2)
+                            case .attempted: Text("Tried").font(.system(.caption, design: .rounded, weight: .heavy)).padding(.horizontal, 9).padding(.vertical, 3).chunk(.white, radius: 10, lip: 2)
+                            default: EmptyView()
+                            }
                         }
+                        Text(t.title).font(.display(.title2)).multilineTextAlignment(.leading)
+                        Text(t.action).font(.copy(.body)).multilineTextAlignment(.leading)
+                        Text(quest.motivation).font(.copy(.subheadline)).opacity(0.75).multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text("Tap for an example").font(.label(.footnote)).foregroundStyle(PL.violetLip)
                     }
-                    .padding(20)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                     .foregroundStyle(PL.ink)
-                    .background(TicketShape().fill(PL.lime))
+                    .padding(18)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .buttonStyle(PressableStyle())
+                .buttonStyle(ChunkPress(tone: .lime, radius: 26, lip: 6))
                 .accessibilityElement(children: .combine)
             }
         }
     }
 
-    @ViewBuilder private func questStatus(_ q: Quest) -> some View {
-        switch q.status {
-        case .accepted: Label("Your active quest", systemImage: "checkmark").font(.subheadline.weight(.semibold))
-        case .attempted: Label("Tried", systemImage: "checkmark").font(.subheadline.weight(.semibold))
-        default: EmptyView()
-        }
-    }
-
-    /// The one primary action on this screen, pinned while the quest is waiting to be accepted.
     @ViewBuilder private var acceptBar: some View {
         if let quest = recap.quest, quest.status == .suggested || quest.status == .replaced {
             let replacing = model.data.activeQuest.map { QuestLibrary.template($0.templateID).title }
@@ -367,15 +378,15 @@ struct RecapView: View {
                     withAnimation(.snappy) { model.acceptQuest(quest.id) }
                     acceptedTick.toggle()
                 }
-                .buttonStyle(.plInk)
+                .buttonStyle(.plLime)
                 if let replacing {
-                    Text("Replaces “\(replacing)”").font(.footnote).foregroundStyle(PL.inkSoft)
+                    Text("Replaces “\(replacing)”").font(.label(.footnote)).foregroundStyle(PL.inkSoft)
                 }
             }
             .padding(.horizontal, Space.margin)
             .padding(.top, 10)
-            .padding(.bottom, 8)
-            .background(PL.paper.overlay(alignment: .top) { Rule() })
+            .padding(.bottom, 6)
+            .background(Color.white.overlay(alignment: .top) { Rectangle().fill(PL.whiteLip).frame(height: 2) }.ignoresSafeArea(edges: .bottom))
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
@@ -385,18 +396,18 @@ struct RecapView: View {
     private func checkInSection(_ c: RecapPresentation.CheckIn) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             SectionHeader(title: "Quest check-in")
-            Text(c.tried ? "You tried “\(QuestLibrary.template(c.quest.templateID).title)” here. That effort counts, whatever the numbers say."
-                 : "You skipped “\(QuestLibrary.template(c.quest.templateID).title)” this time. It's still there when you're ready.")
-                .font(.body)
-            if c.tried, let before = c.before, let after = c.after {
-                let maxV = max(before, after, 0.0001)
-                BarLine(label: "This post", value: after, max: maxV, text: Fmt.value(after, for: c.metric), highlight: true)
-                BarLine(label: c.sourcePost.title, value: before, max: maxV, text: Fmt.value(before, for: c.metric), highlight: false)
-                Text("\(c.metric.title). One post can't prove the quest caused the change, but it's worth noticing.")
-                    .font(.footnote).foregroundStyle(PL.inkSoft)
-            } else if c.tried {
-                Text("\(c.metric.title) wasn't entered on both posts, so there's nothing to compare yet.")
-                    .font(.footnote).foregroundStyle(PL.inkSoft)
+            Panel(tone: c.tried ? .lime : .white) {
+                Text(c.tried ? "You tried “\(QuestLibrary.template(c.quest.templateID).title)” here. That effort counts, whatever the numbers say."
+                     : "You skipped “\(QuestLibrary.template(c.quest.templateID).title)” this time. It's still there when you're ready.")
+                    .font(.copy(.body))
+                if c.tried, let before = c.before, let after = c.after {
+                    let maxV = max(before, after, 0.0001)
+                    BarLine(label: "This post", value: after, max: maxV, text: Fmt.value(after, for: c.metric), tone: .violet)
+                    BarLine(label: c.sourcePost.title, value: before, max: maxV, text: Fmt.value(before, for: c.metric), tone: .white)
+                    Text("\(c.metric.title). One post can't prove the quest caused the change, but it's worth noticing.").font(.copy(.footnote))
+                } else if c.tried {
+                    Text("\(c.metric.title) wasn't entered on both posts, so there's nothing to compare yet.").font(.copy(.footnote))
+                }
             }
         }
         .accessibilityElement(children: .combine)
@@ -405,22 +416,35 @@ struct RecapView: View {
     // MARK: Details
 
     private var detailsSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Rule()
-            DisclosureGroup { allNumbers.padding(.vertical, 10) } label: { disclosureLabel("All numbers") }
-            Rule()
-            if recap.chart.count > 1 {
-                DisclosureGroup { chart.padding(.vertical, 10) } label: { disclosureLabel("This post against your recent posts") }
-                Rule()
-            }
-            DisclosureGroup { method.padding(.vertical, 10) } label: { disclosureLabel("How Postlore decided") }
-            Rule()
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "The details")
+            expandable("numbers", "All numbers", "list.bullet") { allNumbers }
+            if recap.chart.count > 1 { expandable("chart", "Against your recent posts", "chart.bar.fill") { chart } }
+            expandable("method", "How Postlore decided", "sparkles") { method }
         }
-        .tint(PL.ink)
     }
 
-    private func disclosureLabel(_ s: String) -> some View {
-        Text(s).font(.body.weight(.semibold)).foregroundStyle(PL.ink).frame(minHeight: 48)
+    private func expandable<C: View>(_ key: String, _ title: String, _ symbol: String, @ViewBuilder content: () -> C) -> some View {
+        let isOpen = open.contains(key)
+        return VStack(alignment: .leading, spacing: 12) {
+            Button {
+                withAnimation(.spring(duration: 0.35, bounce: 0.2)) { if isOpen { open.remove(key) } else { open.insert(key) } }
+            } label: {
+                HStack(spacing: 12) {
+                    IconSquare(symbol: symbol, tone: .lavender, size: 38)
+                    Text(title).font(.label(.body))
+                    Spacer()
+                    Text(isOpen ? "Hide" : "Show").font(.label(.footnote)).foregroundStyle(PL.violet)
+                }
+                .foregroundStyle(PL.ink)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+            if isOpen { content().transition(.opacity.combined(with: .move(edge: .top))) }
+        }
+        .padding(14)
+        .chunk(.white, radius: 22)
     }
 
     private var allNumbers: some View {
@@ -442,44 +466,41 @@ struct RecapView: View {
         return VStack(alignment: .leading, spacing: 10) {
             ForEach(rows, id: \.0) { row in
                 HStack {
-                    Text(row.0).font(.subheadline)
+                    Text(row.0).font(.copy(.subheadline))
                     Spacer()
-                    Text(row.1 ?? "Not entered")
-                        .font(.subheadline.weight(row.1 == nil ? .regular : .semibold))
-                        .foregroundStyle(row.1 == nil ? PL.inkFaint : PL.ink)
-                        .monospacedDigit()
+                    Text(row.1 ?? "Not entered").font(row.1 == nil ? .copy(.subheadline) : .label(.subheadline))
+                        .foregroundStyle(row.1 == nil ? PL.inkFaint : PL.ink).monospacedDigit()
                 }
                 .accessibilityElement(children: .combine)
             }
             if let snap {
                 Text("Recorded \(Fmt.dayTime(snap.recordedAt, tz: model.profile.schedule.timeZone)), about \(Int(input.snapshotAgeHours.rounded())) hours after posting. \(snap.source.label).")
-                    .font(.footnote).foregroundStyle(PL.inkSoft).padding(.top, 4)
+                    .font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
             }
         }
     }
 
     private var chart: some View {
         let points = recap.chart
-        let mark = SceneStyle.forOutcome(outcome).mark
         let summary: String = {
             guard let base = input.baselineValue else { return "Chart of \(input.metric.title)." }
             return "Bar chart of \(input.metric.title) across \(points.count) posts. This post \(Fmt.value(input.currentValue, for: input.metric)), usual \(Fmt.value(base, for: input.metric))."
         }()
         return Chart {
             ForEach(points) { p in
-                BarMark(x: .value("Post", p.date, unit: .day), y: .value(input.metric.shortTitle, p.value), width: .ratio(0.6))
-                    .foregroundStyle(p.isCurrent ? mark : PL.sunken)
-                    .cornerRadius(3)
+                BarMark(x: .value("Post", p.date, unit: .day), y: .value(input.metric.shortTitle, p.value), width: .ratio(0.62))
+                    .foregroundStyle(p.isCurrent ? PL.violet : PL.lavender)
+                    .cornerRadius(6)
             }
             if let base = input.baselineValue {
                 RuleMark(y: .value("Usual", base))
-                    .foregroundStyle(PL.inkSoft)
-                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                    .annotation(position: .top, alignment: .leading) { Text("Your usual").font(.caption2).foregroundStyle(PL.inkSoft) }
+                    .foregroundStyle(PL.ink.opacity(0.5))
+                    .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, dash: [2, 5]))
+                    .annotation(position: .top, alignment: .leading) { Text("Your usual").font(.label(.caption2)).foregroundStyle(PL.inkSoft) }
             }
         }
         .chartXAxis(.hidden)
-        .chartYAxis { AxisMarks(position: .leading) { _ in AxisValueLabel().font(.caption2) } }
+        .chartYAxis { AxisMarks(position: .leading) { _ in AxisValueLabel().font(.system(.caption2, design: .rounded, weight: .bold)) } }
         .frame(height: 170)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(summary)
@@ -491,9 +512,9 @@ struct RecapView: View {
             Text("Measure: \(input.metric.title.lowercased()), chosen from your goal to \(model.profile.goal.title.lowercased()).")
             Text("Your usual is the median of up to 10 earlier posts. A post is never part of its own baseline, and Lore States start once 5 earlier posts exist.")
             Text("Under \(Fmt.multiplier(t.orbitFloor)) your usual is Eclipse, up to \(Fmt.multiplier(t.galaxyFloor)) is Orbit, up to \(Fmt.multiplier(t.supernovaFloor)) is Galaxy, and beyond that is Supernova. These are Postlore's defaults, not industry standards.")
-            Text("Saved \(Fmt.dayTime(recap.record.computedAt, tz: model.profile.schedule.timeZone)) with its inputs, so this recap won't change unless you update it.")
+            Text("Saved \(Fmt.dayTime(recap.record.computedAt, tz: model.profile.schedule.timeZone)) with its inputs, so it won't change unless you update it.")
         }
-        .font(.subheadline)
+        .font(.copy(.subheadline))
         .foregroundStyle(PL.inkSoft)
     }
 }
@@ -502,53 +523,67 @@ struct RecapView: View {
 
 struct ComparisonRow: View {
     let comparison: MetricComparison
+    var tone: Tone = .lavender
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(comparison.metric.title).font(.subheadline.weight(.medium))
-                Text("Usual \(comparison.baseline.map { Fmt.value($0, for: comparison.metric) } ?? "—")")
-                    .font(.footnote).foregroundStyle(PL.inkSoft)
+        let up = (comparison.ratio ?? 1) >= 1 || (comparison.deltaPoints ?? 0) > 0
+        HStack(alignment: .center, spacing: 12) {
+            IconSquare(symbol: symbol, tone: .white, size: 42)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(Fmt.value(comparison.current, for: comparison.metric)).font(.number(.title2)).monospacedDigit()
+                Text(comparison.metric.title).font(.label(.footnote))
             }
-            Spacer()
-            Text(Fmt.value(comparison.current, for: comparison.metric))
-                .font(.display(.title3))
-                .monospacedDigit()
-            if let change = Fmt.change(comparison) {
-                Text(change)
-                    .font(.footnote.weight(.semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(PL.inkSoft)
-                    .frame(minWidth: 56, alignment: .trailing)
+            Spacer(minLength: 8)
+            VStack(alignment: .trailing, spacing: 5) {
+                if let change = Fmt.change(comparison) { DeltaChip(text: change, up: up) }
+                Text("Usual \(comparison.baseline.map { Fmt.value($0, for: comparison.metric) } ?? "–")")
+                    .font(.label(.caption)).opacity(0.75)
             }
         }
-        .padding(.vertical, 12)
+        .foregroundStyle(tone.text)
+        .padding(12)
+        .chunk(tone, radius: 22)
         .accessibilityElement(children: .combine)
+    }
+
+    private var symbol: String {
+        switch comparison.metric {
+        case .views: "play.fill"
+        case .completionRate: "repeat"
+        case .averageWatch: "clock.fill"
+        case .followersPerView: "person.fill.badge.plus"
+        case .savesSharesPerView: "bookmark.fill"
+        case .commentsPerView: "bubble.fill"
+        case .clicksPerView: "hand.tap.fill"
+        case .salesPerView: "cart.fill"
+        }
     }
 }
 
+/// Chunky horizontal bar: lavender track, colored fill with its own rim.
 struct BarLine: View {
     let label: String
     let value: Double
     let max: Double
     let text: String
-    let highlight: Bool
+    var tone: Tone = .violet
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(label).font(.subheadline).lineLimit(1)
+                Text(label).font(.label(.subheadline)).lineLimit(1)
                 Spacer()
-                Text(text).font(.subheadline.weight(.semibold)).monospacedDigit()
+                Text(text).font(.number(.subheadline)).monospacedDigit()
             }
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(PL.sunken)
-                    Capsule().fill(highlight ? PL.ink : PL.inkFaint)
-                        .frame(width: geo.size.width * CGFloat(Swift.max(0.02, Swift.min(1, value / max))))
+                    Capsule().fill(PL.lavender)
+                    Capsule().fill(tone.fill)
+                        .overlay(Capsule().strokeBorder(tone.rim, lineWidth: 2))
+                        .frame(width: Swift.max(14, geo.size.width * CGFloat(Swift.min(1, value / max))))
                 }
             }
-            .frame(height: 8)
+            .frame(height: 14)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(label): \(text)")
@@ -558,17 +593,5 @@ struct BarLine: View {
 #Preview("Eclipse recap") {
     let m = AppModel.preview(.fullJourney)
     let id = m.data.postsByDate.last?.id ?? UUID()
-    return NavigationStack { PostDetailView(postID: id) }.environment(m)
-}
-
-#Preview("Supernova recap") {
-    let m = AppModel.preview(.fullJourney)
-    let id = m.data.posts.first { $0.recap?.outcome.loreState == .supernova }?.id ?? UUID()
-    return NavigationStack { PostDetailView(postID: id) }.environment(m)
-}
-
-#Preview("Learning") {
-    let m = AppModel.preview(.newCreator)
-    let id = m.data.postsByDate.first?.id ?? UUID()
     return NavigationStack { PostDetailView(postID: id) }.environment(m)
 }

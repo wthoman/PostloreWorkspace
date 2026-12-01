@@ -126,10 +126,20 @@ enum CharacterRenderer {
     private static func drawBody(_ ctx: inout GraphicsContext, p: CharacterPalette) {
         let body = bodyPath()
         // Cel shading: shadow everywhere, then the lit form from the upper left.
-        ctx.fill(body, with: .color(p.shade))
+        // Glossy volume: light from the upper left, rolling into a deep shade at the far edge.
+        ctx.fill(body, with: .radialGradient(Gradient(stops: [
+            .init(color: p.light, location: 0),
+            .init(color: p.base, location: 0.42),
+            .init(color: p.shade, location: 0.86),
+            .init(color: p.line.opacity(0.9), location: 1.1),
+        ]), center: CGPoint(x: 78, y: 70), startRadius: 4, endRadius: 150))
         var lit = ctx
         lit.clip(to: body)
-        lit.fill(Path(ellipseIn: CGRect(x: 18, y: 20, width: 164, height: 148)), with: .color(p.base))
+        // Bounce light along the lower right rim.
+        var rim = Path()
+        rim.move(to: CGPoint(x: 150, y: 96))
+        rim.addCurve(to: CGPoint(x: 150, y: 158), control1: CGPoint(x: 158, y: 116), control2: CGPoint(x: 158, y: 140))
+        lit.stroke(rim, with: .color(Color(hex: 0xF3B8FF).opacity(0.55)), style: StrokeStyle(lineWidth: 4, lineCap: .round))
         // Toe separations, drawn as soft tonal grooves.
         for x in [CGFloat(130), 100, 70] {
             var g = Path()
@@ -143,8 +153,8 @@ enum CharacterRenderer {
         hl.addCurve(to: CGPoint(x: 90, y: 50), control1: CGPoint(x: 56, y: 62), control2: CGPoint(x: 72, y: 52))
         hl.addCurve(to: CGPoint(x: 63, y: 86), control1: CGPoint(x: 74, y: 58), control2: CGPoint(x: 64, y: 70))
         hl.closeSubpath()
-        lit.fill(hl, with: .color(p.light))
-        lit.fill(Path(ellipseIn: CGRect(x: 96, y: 49, width: 9, height: 6)), with: .color(.white.opacity(0.75)))
+        lit.fill(hl, with: .color(.white.opacity(0.55)))
+        lit.fill(Path(ellipseIn: CGRect(x: 94, y: 48, width: 12, height: 7)), with: .color(.white.opacity(0.85)))
         ctx.stroke(body, with: .color(p.line), style: StrokeStyle(lineWidth: 3, lineJoin: .round))
     }
 

@@ -38,102 +38,130 @@ struct PostEditorView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Label(model.isDemo ? "Demo mode: this post joins the sample journey only." : "Entered by you · stored on this device", systemImage: model.isDemo ? "sparkles" : "lock.fill")
-                        .font(.footnote)
-                        .foregroundStyle(PL.inkSoft)
-                }
-                .listRowBackground(Color.clear)
+        VStack(spacing: 0) {
+            HStack {
+                Button("Cancel") { dismiss() }.buttonStyle(ChunkyButtonStyle(tone: .white, fullWidth: false, compact: true))
+                Spacer()
+                Text(editing == nil ? "Log a post" : "Update post").font(.display(.headline))
+                Spacer()
+                Button("Save") { save() }.buttonStyle(ChunkyButtonStyle(tone: .lime, fullWidth: false, compact: true))
+            }
+            .padding(.horizontal, Space.margin)
+            .padding(.top, 18)
+            .padding(.bottom, 8)
 
-                Section("The post") {
-                    TextField("Title or short label", text: $title)
-                        .textInputAutocapitalization(.sentences)
-                    DatePicker("Published", selection: $publishedAt, in: ...model.now.addingTimeInterval(3600))
-                    LabeledField(label: "Video length", placeholder: "0:34", text: $duration, keyboard: .numbersAndPunctuation)
-                }
-
-                Section {
-                    LabeledField(label: "Views", placeholder: "12.3K", text: $views, keyboard: .numbersAndPunctuation)
-                } header: {
-                    Text("Numbers")
-                } footer: {
-                    Text("Use what TikTok Studio shows, like 12.3K or 1,204. Leave anything you don't have blank.")
-                }
-
-                Section {
-                    DisclosureGroup("More numbers", isExpanded: $showMore) {
-                        LabeledField(label: "Likes", placeholder: "Optional", text: $likes, keyboard: .numbersAndPunctuation)
-                        LabeledField(label: "Comments", placeholder: "Optional", text: $comments, keyboard: .numbersAndPunctuation)
-                        LabeledField(label: "Shares", placeholder: "Optional", text: $shares, keyboard: .numbersAndPunctuation)
-                        LabeledField(label: "Saves", placeholder: "Optional", text: $saves, keyboard: .numbersAndPunctuation)
-                        LabeledField(label: "Avg. watch time", placeholder: "e.g. 0:09", text: $avgWatch, keyboard: .numbersAndPunctuation)
-                        LabeledField(label: "Watched full video", placeholder: "%", text: $completion, keyboard: .decimalPad)
-                        LabeledField(label: "Followers gained", placeholder: "Optional", text: $followers, keyboard: .numbersAndPunctuation)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    HStack(spacing: 10) {
+                        IconSquare(symbol: model.isDemo ? "sparkles" : "lock.fill", tone: model.isDemo ? .lavender : .lime, size: 36)
+                        Text(model.isDemo ? "Demo mode: this post joins the sample journey only." : "Entered by you, kept on this device.")
+                            .font(.label(.footnote)).foregroundStyle(PL.inkSoft)
                     }
-                    DisclosureGroup("Clicks & sales", isExpanded: $showSales) {
-                        LabeledField(label: "Link clicks", placeholder: "Only if you have them", text: $clicks, keyboard: .numbersAndPunctuation)
-                        LabeledField(label: "Attributed sales", placeholder: "Only if you have them", text: $sales, keyboard: .numbersAndPunctuation)
+
+                    if !errors.isEmpty {
+                        Panel(tone: .pink) {
+                            ForEach(errors, id: \.self) { e in Text(e).font(.label(.subheadline)) }
+                        }
+                        .transition(.scale(scale: 0.95).combined(with: .opacity))
                     }
-                }
 
-                Section {
-                    TextField("https://www.tiktok.com/@you/video/…", text: $url)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                } header: {
-                    Text("TikTok link (optional)")
-                } footer: {
-                    Text("Saved for your reference. Postlore doesn't read anything from the link.")
-                }
+                    Panel {
+                        Text("The post").font(.display(.title3))
+                        ChunkyField(label: "Title", placeholder: "Thrift flip: $3 corset top", text: $title)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Published").font(.label(.subheadline))
+                            DatePicker("Published", selection: $publishedAt, in: ...model.now.addingTimeInterval(3600))
+                                .labelsHidden()
+                                .tint(PL.violet)
+                        }
+                        ChunkyField(label: "Video length", placeholder: "0:34", text: $duration, keyboard: .numbersAndPunctuation)
+                    }
 
-                if let quest = askableQuest {
-                    Section {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("Did you try your quest?").font(.headline)
-                            Text("“\(QuestLibrary.template(quest.templateID).title)”").font(.subheadline).foregroundStyle(PL.inkSoft)
+                    Panel(tone: .lime) {
+                        Text("Views").font(.display(.title3))
+                        ChunkyField(label: "From TikTok Studio", placeholder: "12.3K", text: $views, keyboard: .numbersAndPunctuation,
+                                    hint: "12.3K or 1,204 both work. Leave anything you don't have blank.")
+                    }
+
+                    expander("More numbers", "Likes, saves, watch time, followers", "chart.bar.fill", .lavender, isOpen: $showMore) {
+                        HStack(spacing: 10) {
+                            ChunkyField(label: "Likes", placeholder: "–", text: $likes, keyboard: .numbersAndPunctuation)
+                            ChunkyField(label: "Comments", placeholder: "–", text: $comments, keyboard: .numbersAndPunctuation)
+                        }
+                        HStack(spacing: 10) {
+                            ChunkyField(label: "Shares", placeholder: "–", text: $shares, keyboard: .numbersAndPunctuation)
+                            ChunkyField(label: "Saves", placeholder: "–", text: $saves, keyboard: .numbersAndPunctuation)
+                        }
+                        HStack(spacing: 10) {
+                            ChunkyField(label: "Avg. watch", placeholder: "0:09", text: $avgWatch, keyboard: .numbersAndPunctuation)
+                            ChunkyField(label: "Watched all", placeholder: "%", text: $completion, keyboard: .decimalPad)
+                        }
+                        ChunkyField(label: "Followers gained", placeholder: "–", text: $followers, keyboard: .numbersAndPunctuation)
+                    }
+
+                    expander("Clicks and sales", "Only if you have them", "cart.fill", .sky, isOpen: $showSales) {
+                        HStack(spacing: 10) {
+                            ChunkyField(label: "Link clicks", placeholder: "–", text: $clicks, keyboard: .numbersAndPunctuation)
+                            ChunkyField(label: "Sales", placeholder: "–", text: $sales, keyboard: .numbersAndPunctuation)
+                        }
+                    }
+
+                    Panel {
+                        ChunkyField(label: "TikTok link (optional)", placeholder: "tiktok.com/@you/video/…", text: $url, keyboard: .URL,
+                                    hint: "Saved for your reference. Postlore doesn't read anything from it.")
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    }
+
+                    if let quest = askableQuest {
+                        Panel(tone: .sun) {
+                            Text("Did you try your quest?").font(.display(.title3))
+                            Text("“\(QuestLibrary.template(quest.templateID).title)”").font(.label(.subheadline))
                             HStack(spacing: 8) {
-                                ChoiceChip(title: "Yes, I tried it", symbol: "flag.checkered", selected: questTried == true) { questTried = true }
-                                ChoiceChip(title: "Not this time", selected: questTried == false) { questTried = false }
+                                ChoiceChip(title: "Yes, I tried it", selected: questTried == true, tone: .lime) { questTried = true }
+                                ChoiceChip(title: "Not this time", selected: questTried == false, tone: .white) { questTried = false }
                             }
+                            Text("Trying earns Fuel whatever the results.").font(.copy(.footnote))
                         }
-                        .padding(.vertical, 4)
-                    } footer: {
-                        Text("Trying earns Fuel whatever the results. Results never take it away.")
                     }
-                }
 
-                if editing != nil, existing?.latestSnapshot != nil {
-                    Section {
+                    if editing != nil, existing?.latestSnapshot != nil {
                         Text("Changing the numbers saves a new snapshot with today's date, so the recap can say what changed.")
-                            .font(.footnote).foregroundStyle(PL.inkSoft)
+                            .font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
                     }
                 }
-
-                if !errors.isEmpty {
-                    Section {
-                        ForEach(errors, id: \.self) { e in
-                            Label(e, systemImage: "exclamationmark.circle").foregroundStyle(Color(hex: 0xB3261E))
-                        }
-                    }
-                }
+                .foregroundStyle(PL.ink)
+                .padding(.horizontal, Space.margin)
+                .padding(.bottom, 32)
             }
-            .scrollContentBackground(.hidden)
-            .background(PL.paper.ignoresSafeArea())
-            .navigationTitle(editing == nil ? "Add a post" : "Edit post")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.fontWeight(.bold) }
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Done") { hideKeyboard() }
-                }
-            }
-            .onAppear(perform: load)
+            .scrollIndicators(.hidden)
+            .scrollDismissesKeyboard(.interactively)
         }
+        .onAppear(perform: load)
+    }
+
+    private func expander<C: View>(_ title: String, _ subtitle: String, _ symbol: String, _ tone: Tone, isOpen: Binding<Bool>, @ViewBuilder content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Button {
+                withAnimation(.spring(duration: 0.35, bounce: 0.2)) { isOpen.wrappedValue.toggle() }
+            } label: {
+                HStack(spacing: 12) {
+                    IconSquare(symbol: symbol, tone: tone, size: 40)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(title).font(.label(.body))
+                        Text(subtitle).font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
+                    }
+                    Spacer()
+                    Text(isOpen.wrappedValue ? "Hide" : "Add").font(.label(.footnote)).foregroundStyle(PL.violet)
+                }
+                .foregroundStyle(PL.ink)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if isOpen.wrappedValue { content().transition(.opacity.combined(with: .move(edge: .top))) }
+        }
+        .padding(14)
+        .chunk(.white, radius: 24)
     }
 
     private func load() {
@@ -208,26 +236,6 @@ struct PostEditorView: View {
 
     private func hideKeyboard() {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-    }
-}
-
-private struct LabeledField: View {
-    let label: String
-    let placeholder: String
-    @Binding var text: String
-    var keyboard: UIKeyboardType = .default
-
-    var body: some View {
-        HStack {
-            Text(label)
-            Spacer(minLength: 12)
-            TextField(placeholder, text: $text)
-                .keyboardType(keyboard)
-                .multilineTextAlignment(.trailing)
-                .monospacedDigit()
-                .frame(maxWidth: 160)
-                .accessibilityLabel(label)
-        }
     }
 }
 

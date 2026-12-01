@@ -2,7 +2,7 @@ import SwiftUI
 import Observation
 
 enum AppTab: Hashable {
-    case home, posts, journey
+    case home, posts, journey, you
 }
 
 enum AppSheet: Identifiable, Equatable {

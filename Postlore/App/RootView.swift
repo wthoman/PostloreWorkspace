@@ -11,8 +11,9 @@ struct RootView: View {
                 OnboardingView()
             }
         }
-        .tint(PL.ink)
-        // The palette is designed for light paper; a dark palette hasn't been art-directed yet.
+        .fontDesign(.rounded)
+        .tint(PL.violet)
+        // The palette is designed for the lilac canvas; a dark variant hasn't been art-directed yet.
         .preferredColorScheme(.light)
         .alert("Something needs attention", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
             Button("OK", role: .cancel) {}
@@ -37,24 +38,28 @@ struct MainTabs: View {
                     NavigationStack(path: $model.postsPath) { PostsView().postDestinations() }
                 case .journey:
                     NavigationStack(path: $model.journeyPath) { JourneyView().postDestinations() }
+                case .you:
+                    ProfileView()
                 }
             }
             .frame(maxHeight: .infinity)
             .overlay(alignment: .bottom) { FuelRewardCard() }
             TabBar()
         }
-        .background(PL.paper.ignoresSafeArea())
+        .background(StarCanvas())
         .sheet(item: $model.sheet) { sheet in
             Group {
                 switch sheet {
                 case .addPost: PostEditorView(editing: nil)
                 case .editPost(let id): PostEditorView(editing: id)
-                case .settings: SettingsView()
+                case .settings: ProfileView(asSheet: true)
                 case .avatar: AvatarEditorView()
-                case .quest(let id): QuestDetailView(questID: id).presentationDetents([.large])
+                case .quest(let id): QuestDetailView(questID: id)
                 }
             }
-            .presentationCornerRadius(28)
+            .fontDesign(.rounded)
+            .presentationCornerRadius(32)
+            .presentationBackground { StarCanvas() }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { model.refresh() }
@@ -71,56 +76,65 @@ private extension View {
 
 // MARK: - Tab bar
 
+/// Five equal slots: the raised add button is exactly centered.
 struct TabBar: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         HStack(spacing: 0) {
-            item(.home, "Home", "house")
-            item(.posts, "Posts", "film.stack")
+            item(.home, "Home") { HomeGlyph() }
+            item(.posts, "Posts") { PostsGlyph() }
             Button { model.sheet = .addPost } label: {
-                Image(systemName: "plus")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(PL.surface)
-                    .frame(width: 52, height: 52)
-                    .background(Circle().fill(PL.ink))
-                    .frame(maxWidth: .infinity)
-                    .contentShape(Rectangle())
+                PlusGlyph().fill(PL.ink).frame(width: 20, height: 20)
+                    .frame(width: 56, height: 48)
             }
-            .buttonStyle(PressableStyle())
+            .buttonStyle(ChunkPress(tone: .lime, radius: 18, lip: 5))
+            .frame(maxWidth: .infinity)
+            .offset(y: -6)
             .accessibilityLabel("Log a post")
-            item(.journey, "Journey", "point.bottomleft.forward.to.point.topright.scurvepath")
+            item(.journey, "Journey") { JourneyGlyph() }
+            item(.you, "You") { YouGlyph() }
         }
         .padding(.horizontal, 8)
-        .padding(.top, 8)
+        .padding(.top, 10)
         .background(alignment: .top) {
-            PL.paper.overlay(alignment: .top) { Rule() }.ignoresSafeArea()
+            Color.white
+                .overlay(alignment: .top) { Rectangle().fill(PL.whiteLip).frame(height: 2) }
+                .ignoresSafeArea()
         }
     }
 
-    private func item(_ tab: AppTab, _ title: String, _ symbol: String) -> some View {
+    private func item<G: Shape>(_ tab: AppTab, _ title: String, glyph: () -> G) -> some View {
         let selected = model.tab == tab
+        let g = glyph()
         return Button {
             if selected {
                 switch tab {
                 case .home: model.homePath = []
                 case .posts: model.postsPath = []
                 case .journey: model.journeyPath = []
+                case .you: break
                 }
             }
-            model.tab = tab
+            withAnimation(.spring(duration: 0.3, bounce: 0.35)) { model.tab = tab }
         } label: {
             VStack(spacing: 3) {
-                Image(systemName: selected ? symbol + ".fill" : symbol)
-                    .font(.system(size: 19, weight: selected ? .semibold : .regular))
-                    .frame(height: 24)
-                Text(title).font(.caption2.weight(selected ? .semibold : .regular))
+                g.fill(selected ? PL.violet : PL.inkFaint)
+                    .frame(width: 24, height: 24)
+                    .scaleEffect(selected ? 1.1 : 1)
+                Text(title).font(.system(.caption2, design: .rounded, weight: .heavy))
+                    .foregroundStyle(selected ? PL.violet : PL.inkFaint)
             }
-            .foregroundStyle(selected ? PL.ink : PL.inkFaint)
-            .frame(maxWidth: .infinity, minHeight: 50)
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous).fill(PL.lavender)
+                        .padding(.horizontal, 6)
+                }
+            }
             .contentShape(Rectangle())
         }
-        .buttonStyle(PressableStyle())
+        .buttonStyle(.plain)
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
         .sensoryFeedback(.selection, trigger: selected)
@@ -137,14 +151,9 @@ struct AppHeader: View {
             Wordmark()
             if model.isDemo { DemoBadge() }
             Spacer()
-            Button { model.sheet = .settings } label: {
-                AvatarView(config: model.profile.avatar, mood: .steady, animated: false)
-                    .padding(4)
-                    .frame(width: 44, height: 44)
-                    .background(Circle().fill(PL.sunken))
-            }
-            .buttonStyle(PressableStyle())
-            .accessibilityLabel("Profile and settings")
+            Button { model.tab = .journey } label: { FuelBadge(amount: model.data.totalFuel) }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens your journey")
         }
         .frame(minHeight: 44)
     }
@@ -152,7 +161,6 @@ struct AppHeader: View {
 
 // MARK: - Fuel reward
 
-/// Rises above the tab bar after a rewarded action, counts up, then settles away.
 struct FuelRewardCard: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -165,30 +173,28 @@ struct FuelRewardCard: View {
             if !events.isEmpty {
                 HStack(alignment: .center, spacing: 14) {
                     BoltMark().frame(width: 22, height: 30)
-                        .padding(12)
-                        .background(Circle().fill(PL.ink.opacity(0.08)))
+                        .frame(width: 52, height: 50)
+                        .chunk(.white, radius: 16, lip: 3)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("+\(shown) Fuel")
-                            .font(.display(.title2))
+                            .font(.number(.title2))
                             .monospacedDigit()
                             .contentTransition(.numericText(value: Double(shown)))
                         Text(events.map(\.reason.title).joined(separator: " · "))
-                            .font(.footnote)
-                            .foregroundStyle(PL.ink.opacity(0.7))
+                            .font(.label(.footnote))
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 0)
                 }
                 .foregroundStyle(PL.ink)
-                .padding(16)
-                .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(PL.lime))
-                .padding(.horizontal, 16)
-                .padding(.bottom, 8)
-                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                .padding(14)
+                .chunk(.sun, radius: 24, lip: 5)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 10)
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .scale(scale: 0.9)))
                 .onTapGesture { withAnimation { model.fuelReward = [] } }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Plus \(total) Fuel. \(events.map(\.reason.title).joined(separator: ", ")).")
-                .accessibilityAddTraits(.isStaticText)
                 .task(id: events.map(\.id)) {
                     shown = reduceMotion ? total : 0
                     if !reduceMotion {
@@ -200,7 +206,7 @@ struct FuelRewardCard: View {
                 }
             }
         }
-        .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.45, bounce: 0.18), value: events.isEmpty)
+        .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.5, bounce: 0.35), value: events.isEmpty)
         .sensoryFeedback(.success, trigger: events.isEmpty) { _, new in !new }
     }
 }

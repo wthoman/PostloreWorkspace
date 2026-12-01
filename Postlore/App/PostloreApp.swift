@@ -53,6 +53,8 @@ enum DebugScreens {
             let m = AppModel.preview(.fullJourney); m.tab = .posts; return m
         case "journey":
             let m = AppModel.preview(.fullJourney); m.tab = .journey; return m
+        case "you":
+            let m = AppModel.preview(.fullJourney); m.tab = .you; return m
         case "settings":
             let m = AppModel.preview(.fullJourney); m.sheet = .settings; return m
         case "add":

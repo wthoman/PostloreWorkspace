@@ -21,6 +21,8 @@ enum SceneKind: Equatable, Hashable {
 struct LoreSceneView: View {
     let kind: SceneKind
     var groundLevel: CGFloat = 0.82
+    /// Where the sky motif (moon, planet) sits, as fractions of the frame.
+    var motifAnchor = CGPoint(x: 0.78, y: 0.24)
     var animated = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -29,7 +31,7 @@ struct LoreSceneView: View {
         TimelineView(.animation(minimumInterval: 1 / 20, paused: !live)) { timeline in
             let t = live ? timeline.date.timeIntervalSinceReferenceDate : 0
             Canvas { ctx, size in
-                SceneRenderer.draw(&ctx, size: size, kind: kind, groundLevel: groundLevel, t: t)
+                SceneRenderer.draw(&ctx, size: size, kind: kind, groundLevel: groundLevel, motif: motifAnchor, t: t)
             }
         }
         .accessibilityHidden(true)
@@ -46,7 +48,7 @@ enum SceneRenderer {
         return (0..<28).map { _ in (next(), next() * 0.62, 1 + next() * 1.6) }
     }()
 
-    static func draw(_ ctx: inout GraphicsContext, size: CGSize, kind: SceneKind, groundLevel: CGFloat, t: Double) {
+    static func draw(_ ctx: inout GraphicsContext, size: CGSize, kind: SceneKind, groundLevel: CGFloat, motif: CGPoint = CGPoint(x: 0.78, y: 0.24), t: Double) {
         let w = size.width, h = size.height
         let st = SceneStyle.forKind(kind)
         let groundY = h * groundLevel
@@ -64,7 +66,7 @@ enum SceneRenderer {
 
         switch kind {
         case .state(.eclipse):
-            let c = CGPoint(x: w * 0.78, y: h * 0.24), r = w * 0.10
+            let c = CGPoint(x: w * motif.x, y: h * motif.y), r = w * 0.10
             ctx.stroke(circle(c, r * 1.22), with: .color(st.accent.opacity(0.35)), lineWidth: 1.5)
             ctx.fill(circle(c, r), with: .color(st.accent))
             ctx.fill(circle(CGPoint(x: c.x + r * 0.38, y: c.y - r * 0.12), r * 0.96), with: .color(st.skyTop))
@@ -79,7 +81,7 @@ enum SceneRenderer {
             let a = t * 0.25 + 0.6
             let moon = CGPoint(x: path.midX + cos(a) * path.width / 2, y: path.midY + sin(a) * path.height / 2)
             ctx.fill(circle(moon, 4.5), with: .color(.white))
-            let p = CGPoint(x: w * 0.8, y: h * 0.2), pr = w * 0.065
+            let p = CGPoint(x: w * (motif.x + 0.02), y: h * (motif.y - 0.04)), pr = w * 0.065
             ctx.fill(circle(p, pr), with: .color(st.accent))
             var shade = ctx
             shade.clip(to: circle(p, pr))
@@ -180,6 +182,7 @@ struct AvatarScene: View {
     /// Overrides for moments that aren't a Lore State, like a Liftoff.
     var kindOverride: SceneKind?
     var moodOverride: AvatarMood?
+    var motifAnchor = CGPoint(x: 0.78, y: 0.24)
 
     var body: some View {
         let kind = kindOverride ?? SceneKind(outcome: outcome)
@@ -188,7 +191,7 @@ struct AvatarScene: View {
             // Feet sit at y = footline / 200 of the character frame; plant them slightly into the surface.
             let footOffset = side * (CharacterRenderer.footline / 200)
             ZStack(alignment: .topLeading) {
-                LoreSceneView(kind: kind, groundLevel: groundLevel, animated: animated)
+                LoreSceneView(kind: kind, groundLevel: groundLevel, motifAnchor: motifAnchor, animated: animated)
                 AvatarView(config: avatar, mood: moodOverride ?? .forOutcome(outcome), animated: animated)
                     .frame(width: side, height: side)
                     .offset(x: geo.size.width * horizontalPosition - side / 2,

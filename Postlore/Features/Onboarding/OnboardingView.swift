@@ -12,21 +12,17 @@ struct OnboardingView: View {
     var body: some View {
         VStack(spacing: 0) {
             if step > 0 && step < lastStep {
-                HStack(spacing: 8) {
-                    Button { go(step - 1) } label: {
-                        Image(systemName: "chevron.left").font(.body.weight(.semibold)).frame(width: 44, height: 44)
-                    }
-                    .accessibilityLabel("Back")
-                    ProgressView(value: Double(step), total: Double(lastStep - 1))
-                        .tint(PL.ink)
-                        .accessibilityLabel("Step \(step) of \(lastStep - 1)")
+                HStack(spacing: 12) {
+                    BackPill { go(step - 1) }
+                    SegmentedProgress(filled: step, total: lastStep - 1, height: 18)
                     Button("Skip") { go(lastStep) }
-                        .font(.subheadline.weight(.medium))
+                        .font(.label(.subheadline))
+                        .foregroundStyle(PL.violet)
                         .frame(minWidth: 44, minHeight: 44)
-                        .accessibilityHint("Keeps the defaults. You can change them later in Settings.")
+                        .accessibilityHint("Keeps the defaults. You can change them later.")
                 }
-                .padding(.horizontal, 12)
-                .foregroundStyle(PL.ink)
+                .padding(.horizontal, Space.margin)
+                .padding(.top, 6)
             }
 
             ScrollView {
@@ -41,53 +37,57 @@ struct OnboardingView: View {
                     default: finish
                     }
                 }
+                .foregroundStyle(PL.ink)
                 .padding(.horizontal, Space.margin)
                 .padding(.top, 8)
                 .padding(.bottom, 24)
                 .id(step)
-                .transition(reduceMotion ? .opacity : .asymmetric(insertion: .offset(x: 24).combined(with: .opacity), removal: .opacity))
+                .transition(reduceMotion ? .opacity : .asymmetric(insertion: .offset(x: 40).combined(with: .opacity), removal: .opacity))
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicators(.hidden)
 
             if step > 0 && step < lastStep {
                 Button(step == lastStep - 1 ? "Done" : "Continue") { go(step + 1) }
-                    .buttonStyle(.plInk)
+                    .buttonStyle(.plLime)
                     .padding(.horizontal, Space.margin)
                     .padding(.vertical, 10)
             }
         }
-        .background(PL.paper.ignoresSafeArea())
+        .background(StarCanvas())
         .sensoryFeedback(.selection, trigger: step)
     }
 
     private func go(_ s: Int) {
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.28)) { step = max(0, min(lastStep, s)) }
+        withAnimation(reduceMotion ? nil : .spring(duration: 0.4, bounce: 0.25)) { step = max(0, min(lastStep, s)) }
     }
 
     // MARK: Steps
 
     private var welcome: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Wordmark().padding(.top, 8)
-            AvatarScene(avatar: profile.avatar, outcome: nil, characterHeight: 0.6)
-                .frame(height: 330)
-                .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+            Wordmark(style: .title).padding(.top, 10)
+            ZStack {
+                MascotBackdrop()
+                AvatarView(config: profile.avatar, mood: .happy).padding(.horizontal, 60).offset(y: 18)
+                Sparkle().fill(PL.sun).frame(width: 26, height: 26).offset(x: 130, y: -110)
+                Sparkle().fill(PL.sky).frame(width: 18, height: 18).offset(x: -140, y: 60)
+            }
+            .frame(height: 320)
             Text("Every post teaches you something.").font(.display(.largeTitle))
             Text("Log a post, read a plain-language recap, and get one thing to try next. Good posts and quiet ones both count.")
-                .font(.body).foregroundStyle(PL.ink.opacity(0.82))
-            Button("Get started") { go(1) }.buttonStyle(.plInk).padding(.top, 4)
+                .font(.copy(.body)).foregroundStyle(PL.ink.opacity(0.85))
+            Button("Get started") { go(1) }.buttonStyle(.plLime).padding(.top, 4)
             Text("About a minute. No account and no TikTok login.")
-                .font(.footnote).foregroundStyle(PL.inkSoft)
-                .frame(maxWidth: .infinity)
+                .font(.label(.footnote)).foregroundStyle(PL.inkSoft).frame(maxWidth: .infinity)
         }
     }
 
     private var goalStep: some View {
-        StepScaffold(title: "What are you building toward?", note: "Your recaps will lead with the numbers that matter for this.") {
+        StepScaffold(title: "What are you building toward?", note: "Your recaps lead with the numbers that matter for this.") {
             VStack(spacing: 10) {
-                ForEach(CreatorGoal.allCases) { goal in
-                    ChoiceCard(title: goal.title, subtitle: goal.blurb, symbol: goal.symbol, selected: profile.goal == goal) { profile.goal = goal }
+                ForEach(Array(CreatorGoal.allCases.enumerated()), id: \.element) { i, goal in
+                    ChoiceCard(title: goal.title, subtitle: goal.blurb, symbol: goal.symbol, selected: profile.goal == goal, tone: Tone.cycle[i % 5]) { profile.goal = goal }
                 }
             }
         }
@@ -97,16 +97,12 @@ struct OnboardingView: View {
         StepScaffold(title: "What do you make?", note: "Used for examples in your quests. It doesn't change how TikTok shows your posts.") {
             VStack(alignment: .leading, spacing: 14) {
                 FlowLayout(spacing: 8) {
-                    ForEach(ContentNiche.allCases) { niche in
-                        ChoiceChip(title: niche.title, selected: profile.niche == niche) { profile.niche = niche }
+                    ForEach(ContentNiche.allCases) { n in
+                        ChoiceChip(title: n.title, symbol: n.symbol, selected: profile.niche == n, tone: .pink) { profile.niche = n }
                     }
                 }
                 if profile.niche == .other {
-                    TextField("A few words is plenty", text: $profile.customNiche)
-                        .padding(14)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(PL.surface))
-                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(PL.hairline))
-                        .submitLabel(.done)
+                    ChunkyField(label: "In a few words", placeholder: "Plant care, sneakers, chess…", text: $profile.customNiche)
                 }
             }
         }
@@ -115,8 +111,8 @@ struct OnboardingView: View {
     private var formatStep: some View {
         StepScaffold(title: "How do you usually film?", note: "Quest examples will match your format.") {
             VStack(spacing: 10) {
-                ForEach(ContentFormat.allCases) { f in
-                    ChoiceCard(title: f.title, symbol: f.symbol, selected: profile.format == f) { profile.format = f }
+                ForEach(Array(ContentFormat.allCases.enumerated()), id: \.element) { i, f in
+                    ChoiceCard(title: f.title, symbol: f.symbol, selected: profile.format == f, tone: Tone.cycle[(i + 2) % 5]) { profile.format = f }
                 }
             }
         }
@@ -136,21 +132,16 @@ struct OnboardingView: View {
 
     private var finish: some View {
         VStack(alignment: .leading, spacing: 18) {
-            AvatarScene(avatar: profile.avatar, outcome: .state(.galaxy), characterHeight: 0.6)
-                .frame(height: 300)
-                .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+            SceneFrame(outcome: .state(.galaxy)) {
+                AvatarScene(avatar: profile.avatar, outcome: .state(.galaxy), characterHeight: 0.6).frame(height: 300)
+            }
             Text("You're set.").font(.display(.largeTitle))
             Text("\(profile.goal.title), \(profile.nicheLabel.lowercased()), \(profile.schedule.postsPerWeek) post\(profile.schedule.postsPerWeek == 1 ? "" : "s") a week.")
-                .font(.body).foregroundStyle(PL.ink.opacity(0.82))
-            VStack(spacing: 10) {
-                Button("Log my first post") { model.completeOnboarding(profile: profile, startWithDemo: false) }
-                    .buttonStyle(.plInk)
-                Button("Explore a sample journey first") { model.completeOnboarding(profile: profile, startWithDemo: true) }
-                    .buttonStyle(.plQuiet)
-            }
-            .padding(.top, 4)
+                .font(.copy(.body)).foregroundStyle(PL.ink.opacity(0.85))
+            Button("Log my first post") { model.completeOnboarding(profile: profile, startWithDemo: false) }.buttonStyle(.plLime)
+            Button("Explore a sample journey first") { model.completeOnboarding(profile: profile, startWithDemo: true) }.buttonStyle(.plQuiet)
             Text("The sample journey uses made-up numbers and is kept apart from your own posts.")
-                .font(.footnote).foregroundStyle(PL.inkSoft)
+                .font(.label(.footnote)).foregroundStyle(PL.inkSoft)
         }
     }
 }
@@ -163,102 +154,89 @@ struct StepScaffold<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(title).font(.display(.largeTitle)).fixedSize(horizontal: false, vertical: true)
-            Text(note).font(.body).foregroundStyle(PL.inkSoft)
+            Text(note).font(.copy(.body)).foregroundStyle(PL.inkSoft)
             content.padding(.top, 14)
         }
-        .padding(.top, 12)
+        .padding(.top, 10)
     }
 }
 
-/// Weekly target and preferred days. Shared by onboarding and Settings.
+/// Weekly target and preferred days. Shared by onboarding.
 struct ScheduleEditor: View {
     @Binding var schedule: PostingSchedule
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("\(schedule.postsPerWeek)").font(.system(size: 56, weight: .bold, design: .serif)).monospacedDigit()
-                        .contentTransition(.numericText(value: Double(schedule.postsPerWeek)))
-                    Text(schedule.postsPerWeek == 1 ? "post a week" : "posts a week").font(.body).foregroundStyle(PL.inkSoft)
-                }
-                Spacer()
-                Stepper("Posts per week", value: $schedule.postsPerWeek.animation(.snappy), in: 1...14)
-                    .labelsHidden()
-                    .accessibilityLabel("Posts per week")
-                    .accessibilityValue("\(schedule.postsPerWeek)")
+        VStack(alignment: .leading, spacing: 18) {
+            Panel {
+                ChunkyStepper(value: $schedule.postsPerWeek, range: 1...14, unit: { $0 == 1 ? "post a week" : "posts a week" })
+                    .frame(maxWidth: .infinity)
             }
-
             VStack(alignment: .leading, spacing: 10) {
-                Text("Days that usually work").font(.body.weight(.semibold))
+                Text("Days that usually work").font(.label(.body))
                 FlowLayout(spacing: 6) {
                     ForEach(Weekday.displayOrder) { day in
-                        ChoiceChip(title: day.short, selected: schedule.preferredDays.contains(day)) {
+                        ChoiceChip(title: day.short, selected: schedule.preferredDays.contains(day), tone: .lime) {
                             if schedule.preferredDays.contains(day) { schedule.preferredDays.remove(day) } else { schedule.preferredDays.insert(day) }
                         }
                     }
                 }
-                Text("Only used for optional reminders. Posting any day counts.")
-                    .font(.footnote).foregroundStyle(PL.inkSoft)
+                Text("Only used for optional reminders. Posting any day counts.").font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
             }
         }
     }
 }
 
-/// Color and gear picker. Locked gear shows the Fuel needed.
+/// Color and gear picker. Locked gear shows the Fuel it takes.
 struct AvatarPicker: View {
     @Binding var avatar: AvatarConfiguration
     let unlockedFuel: Int
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            AvatarScene(avatar: avatar, outcome: .state(.orbit), characterHeight: 0.66)
-                .frame(height: 240)
-                .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-                .animation(.snappy, value: avatar)
+        VStack(alignment: .leading, spacing: 22) {
+            SceneFrame(outcome: .state(.orbit)) {
+                AvatarScene(avatar: avatar, outcome: .state(.orbit), characterHeight: 0.66).frame(height: 230)
+            }
+            .animation(.spring(duration: 0.35, bounce: 0.3), value: avatar)
 
             VStack(alignment: .leading, spacing: 10) {
-                Text("Color").font(.body.weight(.semibold))
-                HStack(spacing: 12) {
+                Text("Color").font(.label(.body))
+                HStack(spacing: 10) {
                     ForEach(AvatarColor.allCases) { c in
                         let p = CharacterPalette.forColor(c)
+                        let on = avatar.color == c
                         Button { avatar.color = c } label: {
-                            Circle().fill(p.base)
-                                .frame(width: 40, height: 40)
-                                .padding(3)
-                                .overlay(Circle().strokeBorder(avatar.color == c ? PL.ink : .clear, lineWidth: 2))
-                                .frame(width: 46, height: 46)
+                            ZStack {
+                                if on { Sparkle().fill(.white).frame(width: 16, height: 16) }
+                            }
+                            .frame(width: 48, height: 44)
                         }
-                        .buttonStyle(PressableStyle())
+                        .buttonStyle(ChunkPress(tone: Tone(fill: p.base, rim: on ? PL.ink : p.shade, text: .white), radius: 24, lip: on ? 5 : 3))
                         .accessibilityLabel(c.title)
-                        .accessibilityAddTraits(avatar.color == c ? .isSelected : [])
+                        .accessibilityAddTraits(on ? .isSelected : [])
                     }
                 }
             }
 
             VStack(alignment: .leading, spacing: 10) {
-                Text("Gear").font(.body.weight(.semibold))
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 10)], spacing: 10) {
+                Text("Gear").font(.label(.body))
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 10)], spacing: 12) {
                     ForEach(AvatarAccessory.allCases) { acc in
                         let locked = acc.unlockFuel > unlockedFuel
                         let selected = avatar.accessory == acc
                         Button { if !locked { avatar.accessory = acc } } label: {
-                            VStack(spacing: 6) {
+                            VStack(spacing: 4) {
                                 AvatarView(config: .init(color: avatar.color, accessory: acc), mood: .steady, animated: false)
                                     .frame(height: 64)
                                     .saturation(locked ? 0 : 1)
                                     .opacity(locked ? 0.45 : 1)
-                                Text(acc.title).font(.footnote.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
-                                Text(locked ? "\(acc.unlockFuel) Fuel" : " ")
-                                    .font(.caption).foregroundStyle(PL.inkSoft)
+                                Text(acc.title).font(.label(.footnote)).lineLimit(1).minimumScaleFactor(0.8)
+                                Text(locked ? "\(acc.unlockFuel) Fuel" : " ").font(.label(.caption2)).foregroundStyle(PL.inkSoft)
                             }
+                            .foregroundStyle(PL.ink)
                             .padding(.vertical, 10)
                             .frame(maxWidth: .infinity)
-                            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(PL.surface))
-                            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(selected ? PL.ink : PL.hairline, lineWidth: selected ? 2 : 1))
                         }
-                        .buttonStyle(PressableStyle())
-                        .foregroundStyle(PL.ink)
+                        .buttonStyle(ChunkPress(tone: selected ? .lime : .white, radius: 20))
                         .disabled(locked)
                         .accessibilityLabel(locked ? "\(acc.title), locked until \(acc.unlockFuel) Fuel" : acc.title)
                         .accessibilityAddTraits(selected ? .isSelected : [])

@@ -20,7 +20,7 @@ For a physical device, set your team under Signing & Capabilities.
 Demo data and personal data are stored in separate JSON files in Application Support, only on the device. There's no TikTok integration. `DataProviders.swift` describes the boundary for a future authorized one.
 
 ## Debug screens
-In Debug builds, the launch argument `-PLScreen <name>` opens a screen with in-memory demo data (`onboarding`, `empty`, `newcreator`, `pending`, `learning`, `posts`, `journey`, `settings`, `add`, `quest`, `liftoff`, `eclipse`, `orbit`, `galaxy`, `supernova`). It never touches saved data.
+In Debug builds, the launch argument `-PLScreen <name>` opens a screen with in-memory demo data (`onboarding`, `empty`, `newcreator`, `pending`, `learning`, `posts`, `journey`, `you`, `settings`, `add`, `quest`, `liftoff`, `eclipse`, `orbit`, `galaxy`, `supernova`). It never touches saved data.
 
 ## Web prototype
 `upload.html` and `src/` hold the earlier web Upload screen this app grew from. They aren't part of the iOS build.
