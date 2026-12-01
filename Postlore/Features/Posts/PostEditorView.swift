@@ -6,6 +6,13 @@ struct PostEditorView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let editing: UUID?
+    var importedDraft: PostloreImportDraft? = nil
+
+    @State private var imported = false
+    @State private var confirmedPublishDate = false
+    @State private var showScreenshotImport = false
+    @State private var totalPlaySeconds: Double?
+    @State private var trafficSourcePercentages: [String: Double]?
 
     @State private var title = ""
     @State private var publishedAt = Date()
@@ -50,6 +57,15 @@ struct PostEditorView: View {
             .padding(.top, 18)
             .padding(.bottom, 8)
 
+            if let firstError = errors.first {
+                Text(firstError)
+                    .font(.copy(.footnote))
+                    .foregroundStyle(PL.ink)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .background(PL.pink, in: RoundedRectangle(cornerRadius: 12))
+                    .padding(.horizontal, Space.margin)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     HStack(spacing: 10) {
@@ -57,6 +73,21 @@ struct PostEditorView: View {
                         Text(model.isDemo ? "Demo mode: this post joins the sample journey only." : "Entered by you, kept on this device.")
                             .font(.label(.footnote)).foregroundStyle(PL.inkSoft)
                     }
+
+                    if imported {
+                        Panel(tone: .lavender) {
+                            Text("Receipts imported.").font(.display(.title3))
+                            Text("Check the title, publication date and numbers before saving. Missing metrics remain blank in the new reading. Earlier readings are kept in your history.")
+                                .font(.copy(.footnote))
+                        }
+                    }
+
+                    Button {
+                        showScreenshotImport = true
+                    } label: {
+                        Label("Import TikTok Studio screenshots", systemImage: "arrow.up.doc")
+                    }
+                    .buttonStyle(.plLime)
 
                     if !errors.isEmpty {
                         Panel(tone: .pink) {
@@ -73,6 +104,10 @@ struct PostEditorView: View {
                             DatePicker("Published", selection: $publishedAt, in: ...model.now.addingTimeInterval(3600))
                                 .labelsHidden()
                                 .tint(PL.violet)
+                            if imported && editing == nil {
+                                Toggle("I confirmed this publication date and time", isOn: $confirmedPublishDate)
+                                    .font(.label(.footnote))
+                            }
                         }
                         ChunkyField(label: "Video length", placeholder: "0:34", text: $duration, keyboard: .numbersAndPunctuation)
                     }
@@ -97,6 +132,26 @@ struct PostEditorView: View {
                             ChunkyField(label: "Watched all", placeholder: "%", text: $completion, keyboard: .decimalPad)
                         }
                         ChunkyField(label: "Followers gained", placeholder: "–", text: $followers, keyboard: .numbersAndPunctuation)
+                    }
+
+                    if let totalPlaySeconds {
+                        Panel {
+                            Text("Total play time").font(.label(.body))
+                            Text(Fmt.seconds(totalPlaySeconds)).font(.copy(.body))
+                        }
+                    }
+                    if let trafficSourcePercentages, !trafficSourcePercentages.isEmpty {
+                        Panel {
+                            Text("Traffic sources").font(.label(.body))
+                            ForEach(trafficSourcePercentages.keys.sorted(), id: \.self) { key in
+                                HStack {
+                                    Text(key)
+                                    Spacer()
+                                    Text(Fmt.percent((trafficSourcePercentages[key] ?? 0) / 100, digits: 1))
+                                }
+                                .font(.copy(.footnote))
+                            }
+                        }
                     }
 
                     expander("Clicks and sales", "Only if you have them", "cart.fill", .sky, isOpen: $showSales) {
@@ -138,6 +193,16 @@ struct PostEditorView: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .onAppear(perform: load)
+        .onChange(of: publishedAt) { _, _ in
+            confirmedPublishDate = false
+            questTried = nil
+        }
+        .sheet(isPresented: $showScreenshotImport) {
+            ScreenshotImportView(onConfirm: { draft in
+                applyImport(draft)
+                showScreenshotImport = false
+            }, existingPostTitle: existing?.title ?? "Current post draft")
+        }
     }
 
     private func expander<C: View>(_ title: String, _ subtitle: String, _ symbol: String, _ tone: Tone, isOpen: Binding<Bool>, @ViewBuilder content: () -> C) -> some View {
@@ -168,10 +233,11 @@ struct PostEditorView: View {
         guard !loaded else { return }
         loaded = true
         publishedAt = model.now
+        defer { if let importedDraft { applyImport(importedDraft) } }
         guard let p = existing else { return }
         title = p.title
         publishedAt = p.publishedAt
-        duration = Fmt.seconds(Double(p.durationSeconds))
+        duration = String(p.durationSeconds)
         url = p.url ?? ""
         if let m = p.latestMetrics {
             views = "\(m.views)"
@@ -179,7 +245,9 @@ struct PostEditorView: View {
             comments = m.comments.map(String.init) ?? ""
             shares = m.shares.map(String.init) ?? ""
             saves = m.saves.map(String.init) ?? ""
-            avgWatch = m.averageWatchSeconds.map { Fmt.seconds($0) } ?? ""
+            avgWatch = m.averageWatchSeconds.map { String($0) } ?? ""
+            totalPlaySeconds = m.totalPlaySeconds
+            trafficSourcePercentages = m.trafficSourcePercentages
             completion = m.completionRate.map { String(format: "%g", ($0 * 1000).rounded() / 10) } ?? ""
             followers = m.followersGained.map(String.init) ?? ""
             clicks = m.linkClicks.map(String.init) ?? ""
@@ -189,10 +257,48 @@ struct PostEditorView: View {
         }
     }
 
+    private func applyImport(_ draft: PostloreImportDraft) {
+        imported = true
+        errors = []
+        if editing == nil {
+            confirmedPublishDate = false
+            if !draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                title = draft.title
+            }
+        }
+        // A new reading must not combine earlier counts with a new denominator.
+        // Stable metadata (title/date/URL/length) is preserved for an existing post.
+        let m = draft.metrics
+        views = m[.views] ?? ""
+        likes = m[.likes] ?? ""
+        comments = m[.comments] ?? ""
+        shares = m[.shares] ?? ""
+        saves = m[.saves] ?? ""
+        avgWatch = m[.averageWatchTime] ?? ""
+        completion = m[.completion] ?? ""
+        followers = m[.followers] ?? ""
+        clicks = ""
+        sales = ""
+        totalPlaySeconds = nil
+        trafficSourcePercentages = nil
+        if let value = m[.duration] { duration = value }
+        if let value = m[.totalPlayTime], let seconds = Double(value) {
+            totalPlaySeconds = seconds
+        }
+        for (metric, value) in m where metric.isTraffic {
+            if let percent = Double(value) {
+                if trafficSourcePercentages == nil { trafficSourcePercentages = [:] }
+                trafficSourcePercentages?[metric.rawValue] = percent
+            }
+        }
+        showMore = true
+    }
+
     private func save() {
         var problems: [String] = []
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if cleanTitle.isEmpty { problems.append("Add a title or short label.") }
+        if imported && editing == nil && !confirmedPublishDate { problems.append("Confirm the publication date and time.") }
 
         func parse<T>(_ f: () throws -> T?) -> T? {
             do { return try f() } catch { problems.append(error.localizedDescription); return nil }
@@ -203,9 +309,9 @@ struct PostEditorView: View {
         let v = parse { try MetricParser.count(views, field: "Views") }
         if views.trimmingCharacters(in: .whitespaces).isEmpty { problems.append("Views is the one number Postlore needs.") }
         let avg = parse { try MetricParser.seconds(avgWatch, field: "Average watch time") }
-        if let avg, let dur, avg > dur { problems.append("Average watch time can't be longer than the video.") }
+        // Replays may produce average watch times longer than the video.
 
-        let metrics = PostMetrics(
+        var metrics = PostMetrics(
             views: v ?? 0,
             likes: parse { try MetricParser.count(likes, field: "Likes") },
             comments: parse { try MetricParser.count(comments, field: "Comments") },
@@ -217,21 +323,33 @@ struct PostEditorView: View {
             linkClicks: parse { try MetricParser.count(clicks, field: "Link clicks") },
             attributedSales: parse { try MetricParser.count(sales, field: "Attributed sales") })
 
+        metrics.totalPlaySeconds = totalPlaySeconds
+        metrics.trafficSourcePercentages = trafficSourcePercentages
+
         let cleanURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
         if !cleanURL.isEmpty && !URLNormalizer.isValidWebURL(cleanURL) { problems.append("That link doesn't look like a web address.") }
         if publishedAt > model.now.addingTimeInterval(3600) { problems.append("The publish time is in the future.") }
         if askableQuest != nil && questTried == nil { problems.append("Let us know whether you tried your quest.") }
 
+        if editing == nil {
+            let fingerprint = Post.fingerprint(title: cleanTitle, publishedAt: publishedAt, url: cleanURL.isEmpty ? nil : cleanURL)
+            let duplicate = model.data.posts.contains { post in
+                post.fingerprint == fingerprint || Post.fingerprint(title: post.title, publishedAt: post.publishedAt, url: post.url) == fingerprint
+                || (post.title.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(cleanTitle) == .orderedSame
+                    && abs(post.publishedAt.timeIntervalSince(publishedAt)) < 60)
+            }
+            if duplicate { problems.append("This post is already in your history. Choose Update existing post instead.") }
+        }
         withAnimation { errors = problems }
         guard problems.isEmpty, let dur else { return }
         let input = PostInput(title: cleanTitle, publishedAt: publishedAt, url: cleanURL.isEmpty ? nil : cleanURL,
                               durationSeconds: Int(dur.rounded()), metrics: metrics)
         if let editing {
-            model.updatePost(editing, input: input)
-        } else {
-            model.addPost(input, questTried: askableQuest == nil ? nil : questTried)
+            model.updatePost(editing, input: input, importedScreenshot: imported)
+            model.openPost(editing, mode: model.mode)
+        } else if let post = model.addPost(input, questTried: askableQuest == nil ? nil : questTried, importedScreenshot: imported) {
+            model.openPost(post.id, mode: model.mode)
         }
-        dismiss()
     }
 
     private func hideKeyboard() {

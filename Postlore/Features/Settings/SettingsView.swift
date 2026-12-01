@@ -8,6 +8,10 @@ struct ProfileView: View {
     @State private var confirmDelete = false
     @State private var confirmReset: DemoScenario?
     @State private var showMethod = false
+    @State private var showAvatarEditor = false
+    @State private var editName = ""
+    @State private var editHandle = ""
+    @State private var showIdentityEditor = false
 
     var body: some View {
         NavigationStack {
@@ -28,6 +32,7 @@ struct ProfileView: View {
                         }
                     }
                     hero
+                    identitySection
                     dataSection
                     goalSection
                     nicheSection
@@ -56,7 +61,31 @@ struct ProfileView: View {
             }
             .background(StarCanvas())
             .toolbar(.hidden, for: .navigationBar)
+            .sheet(isPresented: $showIdentityEditor) {
+                NavigationStack {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 18) {
+                            Text("Your creator profile").font(.display(.largeTitle))
+                            ChunkyField(label: "Name", placeholder: "Your name", text: $editName)
+                            ChunkyField(label: "TikTok @", placeholder: "@yourhandle", text: $editHandle)
+                            Text("Profile labels only. No TikTok account is connected.").font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
+                            Button("Save changes") {
+                                model.updateCreatorIdentity(name: editName, handle: editHandle)
+                                showIdentityEditor = false
+                            }.buttonStyle(.plLime)
+                        }.padding(20)
+                    }
+                    .background(StarCanvas())
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { showIdentityEditor = false } } }
+                }
+            }
             .navigationDestination(isPresented: $showMethod) { MethodologyView() }
+            .fullScreenCover(isPresented: $showAvatarEditor) {
+                NavigationStack {
+                    AvatarEditorView()
+                        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { showAvatarEditor = false } } }
+                }
+            }
         }
         .chunkyConfirm($confirmDelete, title: "Delete your posts and Fuel?",
                        message: "Everything you've entered leaves this device for good. Your setup stays. Demo data isn't touched.",
@@ -96,7 +125,7 @@ struct ProfileView: View {
                 stat("\(tried)", "Quests tried", .pink)
                 stat("\(model.data.posts.count)", "Posts", .sky)
             }
-            Button("Customize your co-pilot") { model.sheet = .avatar }
+            Button("Edit Avatar") { showAvatarEditor = true }
                 .buttonStyle(.plLime)
         }
         .padding(16)
@@ -137,6 +166,32 @@ struct ProfileView: View {
             Text(model.isDemo ? "Made-up sample numbers. Your own posts are kept separately and untouched."
                  : "Entered by you, kept on this device. Postlore isn't connected to TikTok.")
                 .font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
+        }
+    }
+
+    private var identitySection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "Creator profile")
+            Panel {
+                HStack(spacing: 12) {
+                    IconSquare(symbol: "person.crop.circle", tone: .lavender, size: 44)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(model.personal.profile.creatorName.isEmpty ? "Your name" : model.personal.profile.creatorName).font(.label(.body))
+                        Text(model.personal.profile.accountHandle.isEmpty ? "Add your TikTok handle" : "@" + model.personal.profile.accountHandle)
+                            .font(.copy(.subheadline)).foregroundStyle(PL.inkSoft)
+                    }
+                    Spacer()
+                    Button("Edit") {
+                        editName = model.personal.profile.creatorName
+                        editHandle = model.personal.profile.accountHandle
+                        showIdentityEditor = true
+                    }.buttonStyle(ChunkyButtonStyle(tone: .white, fullWidth: false, compact: true))
+                }
+            }
+            if model.isDemo {
+                Text("Your identity is saved to your personal profile. Goal and schedule changes below apply to the sample journey; switch to My posts to edit your real plan.")
+                    .font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
+            }
         }
     }
 
@@ -292,7 +347,7 @@ struct MethodologyView: View {
                 BackPill { dismiss() }
                 Text("How Postlore reads your numbers").font(.display(.largeTitle))
                 item("Where numbers come from", "sparkles", .lavender,
-                     "You type them in from TikTok Studio, or you're viewing the sample journey. Postlore isn't connected to TikTok and never asks for your password. A pasted link is saved for reference and fetches nothing.")
+                     "You import and confirm screenshots or type numbers in from TikTok Studio, or you’re viewing the sample journey. Postlore isn't connected to TikTok and never asks for your password. A pasted link is saved for reference and fetches nothing.")
                 item("Your usual", "chart.bar.fill", .lime,
                      "Each post is compared with the median of up to 10 of your earlier posts. Never other creators, and never the post itself. Snapshots recorded at a similar post age are preferred, and the recap says when they differ.")
                 item("Lore States", "moon.stars.fill", .pink,

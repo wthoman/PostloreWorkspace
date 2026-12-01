@@ -1,3 +1,4 @@
+import SwiftUI
 import Foundation
 
 // MARK: - Creator profile
@@ -71,7 +72,7 @@ enum ContentNiche: String, Codable, CaseIterable, Identifiable {
 }
 
 enum ContentFormat: String, Codable, CaseIterable, Identifiable {
-    case talkingToCamera, tutorial, storytelling, productDemo, mixed
+    case talkingToCamera, tutorial, storytelling, productDemo, voiceover, faceless, mixed
     var id: String { rawValue }
 
     var title: String {
@@ -80,6 +81,8 @@ enum ContentFormat: String, Codable, CaseIterable, Identifiable {
         case .tutorial: "Tutorials"
         case .storytelling: "Storytelling"
         case .productDemo: "Product demos"
+        case .voiceover: "Voiceovers & B-roll"
+        case .faceless: "Faceless / text on screen"
         case .mixed: "A mix"
         }
     }
@@ -90,6 +93,8 @@ enum ContentFormat: String, Codable, CaseIterable, Identifiable {
         case .tutorial: "list.number"
         case .storytelling: "book"
         case .productDemo: "shippingbox"
+        case .voiceover: "mic.fill"
+        case .faceless: "text.bubble"
         case .mixed: "square.grid.2x2"
         }
     }
@@ -140,9 +145,27 @@ struct NotificationPreferences: Codable, Equatable {
 
 enum AvatarColor: String, Codable, CaseIterable, Identifiable {
     case purple, grape, orchid, lilac, ice
+
     var id: String { rawValue }
+
     var title: String { rawValue.capitalized }
+
+    var srgb: Color {
+        switch self {
+        case .purple:
+            return Color(red: 0.55, green: 0.32, blue: 0.90)
+        case .grape:
+            return Color(red: 0.38, green: 0.18, blue: 0.65)
+        case .orchid:
+            return Color(red: 0.85, green: 0.40, blue: 0.85)
+        case .lilac:
+            return Color(red: 0.78, green: 0.65, blue: 0.95)
+        case .ice:
+            return Color(red: 0.65, green: 0.87, blue: 0.98)
+        }
+    }
 }
+
 
 enum AvatarAccessory: String, Codable, CaseIterable, Identifiable {
     case none, headphones, cap, starClip, helmet, antenna
@@ -169,12 +192,83 @@ enum AvatarAccessory: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+enum AvatarClothing: String, Codable, CaseIterable, Identifiable {
+    case none, hoodie, graphicTee, varsityJacket, babyTee, zipUp, spaceSuit, pufferVest, tennisDress, oversizedSweater
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .none: "None"
+        case .hoodie: "Hoodie"
+        case .graphicTee: "Graphic tee"
+        case .varsityJacket: "Varsity jacket"
+        case .babyTee: "Baby tee"
+        case .zipUp: "Zip-up jacket"
+        case .spaceSuit: "Space suit"
+        case .pufferVest: "Puffer vest"
+        case .tennisDress: "Tennis dress"
+        case .oversizedSweater: "Oversized sweater"
+        }
+    }
+}
+
+enum AvatarMouthStyle: String, Codable, CaseIterable, Identifiable {
+    case softSmile, bigSmile, smirk, openHappy, surprised, pout, wavyWorried, laughing
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .softSmile: "Soft smile"
+        case .bigSmile: "Big smile"
+        case .smirk: "Smirk"
+        case .openHappy: "Open happy"
+        case .surprised: "Surprised"
+        case .pout: "Pout"
+        case .wavyWorried: "Wavy worried"
+        case .laughing: "Laughing"
+        }
+    }
+}
+
+enum AvatarEyeStyle: String, Codable, CaseIterable, Identifiable {
+    case sleepy, happy, sparkly, star, heart, sideEye, confident, closedSmiling, sad, angry
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .sleepy: "Sleepy eyes"
+        case .happy: "Happy eyes"
+        case .sparkly: "Sparkly eyes"
+        case .star: "Star eyes"
+        case .heart: "Heart eyes"
+        case .sideEye: "Side-eye"
+        case .confident: "Confident eyes"
+        case .closedSmiling: "Closed smiling eyes"
+        case .sad: "Sad eyes"
+        case .angry: "Angry eyes"
+        }
+    }
+}
+
 struct AvatarConfiguration: Codable, Equatable {
     var color: AvatarColor = .purple
     var accessory: AvatarAccessory = .headphones
+    // New layered customization
+    var clothing: AvatarClothing = .none
+    var mouthStyle: AvatarMouthStyle? = nil
+    var eyeStyle: AvatarEyeStyle? = nil
 }
 
 struct CreatorProfile: Codable, Equatable {
+    // Optional for compatibility with profiles saved before identity setup.
+    var displayName: String? = nil
+    var tiktokHandle: String? = nil
+
+    var creatorName: String { displayName ?? "" }
+    var accountHandle: String { tiktokHandle ?? "" }
+
+    static func cleanHandle(_ value: String) -> String {
+        String(value.trimmingCharacters(in: .whitespacesAndNewlines)
+            .drop(while: { $0 == "@" }))
+    }
+
     var goal: CreatorGoal = .growFollowers
     var niche: ContentNiche = .lifestyle
     var customNiche: String = ""
@@ -192,13 +286,14 @@ struct CreatorProfile: Codable, Equatable {
 
 /// Where numbers came from. `remote` is reserved for a future, properly authorized integration.
 enum DataSource: String, Codable {
-    case sample, manual, remote
+    case sample, manual, remote, screenshot
 
     var label: String {
         switch self {
         case .sample: "Sample data"
         case .manual: "Entered by you"
         case .remote: "Synced"
+        case .screenshot: "Confirmed screenshot import"
         }
     }
 }
@@ -216,6 +311,8 @@ struct PostMetrics: Codable, Equatable {
     var followersGained: Int?
     var linkClicks: Int?
     var attributedSales: Int?
+    var totalPlaySeconds: Double? = nil
+    var trafficSourcePercentages: [String: Double]? = nil
 }
 
 struct MetricSnapshot: Codable, Identifiable, Equatable {
@@ -530,5 +627,6 @@ struct PostloreData: Codable, Equatable {
 
 struct AppSettings: Codable, Equatable {
     var hasOnboarded = false
+    var creatorSetupVersion: Int? = nil
     var mode: DataMode = .personal
 }

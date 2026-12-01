@@ -8,7 +8,14 @@ struct HomeView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 AppHeader().padding(.bottom, 6)
+                if !model.personal.profile.creatorName.isEmpty {
+                    Text("Hey, \(model.personal.profile.creatorName).")
+                        .font(.system(size: 24, weight: .black)).italic()
+                        .foregroundStyle(PL.ink)
+                        .padding(.bottom, 8)
+                }
                 LoreHero()
+                creatorPlan.padding(.top, 12)
                 if model.data.posts.isEmpty {
                     FirstRunActions().padding(.top, 18)
                 } else if let post = model.latestRecapPost, let recap = model.recap(for: post.id) {
@@ -28,6 +35,32 @@ struct HomeView: View {
         .background(StarCanvas())
         .toolbar(.hidden, for: .navigationBar)
     }
+
+    private var creatorPlan: some View {
+        let schedule = model.profile.schedule
+        let days = Weekday.displayOrder.filter { schedule.preferredDays.contains($0) }.map(\.short).joined(separator: " · ")
+        return Button {
+            model.tab = .you
+        } label: {
+            HStack(spacing: 12) {
+                IconSquare(symbol: "calendar", tone: .lime, size: 38)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(schedule.isPaused ? "Your plan is paused" : "Your creator plan").font(.label(.subheadline))
+                    Text("\(model.profile.goal.title) · \(schedule.postsPerWeek)/week").font(.copy(.footnote))
+                    if !schedule.isPaused {
+                        Text(days.isEmpty ? "Flexible posting days" : days).font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
+                    }
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption.weight(.bold))
+            }
+            .foregroundStyle(PL.ink)
+            .padding(12)
+        }
+        .buttonStyle(ChunkPress(tone: .white))
+        .accessibilityHint("Edit your creator preferences in You")
+    }
+
 }
 
 // MARK: - Hero
@@ -37,6 +70,7 @@ struct LoreHero: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .largeTitle) private var wordSize: CGFloat = 46
     @State private var appeared = false
+    @State private var showAvatarEditor = false
 
     var body: some View {
         let outcome = model.latestRecapPost?.recap?.outcome
@@ -53,6 +87,10 @@ struct LoreHero: View {
                     .opacity(appeared || reduceMotion ? 1 : 0)
             }
             .frame(width: 166, height: 172)
+            .contentShape(Rectangle())
+            .onTapGesture { showAvatarEditor = true }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint("Opens Edit Avatar")
 
             VStack(alignment: .leading, spacing: 8) {
                 Text("Your lore").font(.label(.subheadline)).foregroundStyle(PL.violet)
@@ -70,6 +108,16 @@ struct LoreHero: View {
         .accessibilityLabel("Your lore: \(word). \(line)")
         .onAppear {
             withAnimation(reduceMotion ? nil : .spring(duration: 0.6, bounce: 0.4).delay(0.05)) { appeared = true }
+        }
+        .fullScreenCover(isPresented: $showAvatarEditor) {
+            NavigationStack {
+                AvatarEditorView()
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("Done") { showAvatarEditor = false }
+                        }
+                    }
+            }
         }
     }
 
@@ -324,3 +372,4 @@ struct PendingNote: View {
 #Preview("Empty") {
     NavigationStack { HomeView() }.environment(AppModel.preview(nil))
 }
+

@@ -7,15 +7,18 @@ struct OnboardingView: View {
     @State private var step = 0
     @State private var profile = CreatorProfile()
 
-    private let lastStep = 6
+    @State private var loaded = false
+    private let lastStep = 8
 
     var body: some View {
         VStack(spacing: 0) {
-            if step > 0 && step < lastStep {
+            if step > 0 {
                 HStack(spacing: 12) {
                     BackPill { go(step - 1) }
-                    SegmentedProgress(filled: step, total: lastStep - 1, height: 18)
-                    Button("Skip") { go(lastStep) }
+                    SegmentedProgress(filled: min(step, lastStep - 1), total: lastStep - 1, height: 18)
+                    Button("Skip") { go(step + 1) }
+                        .opacity(step == lastStep ? 0 : 1)
+                        .disabled(step == lastStep)
                         .font(.label(.subheadline))
                         .foregroundStyle(PL.violet)
                         .frame(minWidth: 44, minHeight: 44)
@@ -29,11 +32,13 @@ struct OnboardingView: View {
                 Group {
                     switch step {
                     case 0: welcome
-                    case 1: goalStep
-                    case 2: nicheStep
-                    case 3: formatStep
-                    case 4: scheduleStep
-                    case 5: avatarStep
+                    case 1: identityStep
+                    case 2: goalStep
+                    case 3: nicheStep
+                    case 4: formatStep
+                    case 5: paceStep
+                    case 6: daysStep
+                    case 7: avatarStep
                     default: finish
                     }
                 }
@@ -55,6 +60,11 @@ struct OnboardingView: View {
             }
         }
         .background(StarCanvas())
+        .onAppear {
+            guard !loaded else { return }
+            loaded = true
+            profile = model.personal.profile
+        }
         .sensoryFeedback(.selection, trigger: step)
     }
 
@@ -66,7 +76,7 @@ struct OnboardingView: View {
 
     private var welcome: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Wordmark(style: .title).padding(.top, 10)
+            Image("PostloreLogo").resizable().scaledToFit().frame(width: 220, height: 78).accessibilityLabel("Postlore")
             ZStack {
                 MascotBackdrop()
                 AvatarView(config: profile.avatar, mood: .happy).padding(.horizontal, 60).offset(y: 18)
@@ -74,19 +84,36 @@ struct OnboardingView: View {
                 Sparkle().fill(PL.sky).frame(width: 18, height: 18).offset(x: -140, y: 60)
             }
             .frame(height: 320)
-            Text("Every post teaches you something.").font(.display(.largeTitle))
+            Text("YOUR NEXT ERA.").font(.system(size: 43, weight: .black)).italic()
             Text("Log a post, read a plain-language recap, and get one thing to try next. Good posts and quiet ones both count.")
                 .font(.copy(.body)).foregroundStyle(PL.ink.opacity(0.85))
             Button("Get started") { go(1) }.buttonStyle(.plLime).padding(.top, 4)
-            Text("About a minute. No account and no TikTok login.")
+            Text("About a minute. No TikTok login required.")
                 .font(.label(.footnote)).foregroundStyle(PL.inkSoft).frame(maxWidth: .infinity)
+        }
+    }
+
+    private var identityStep: some View {
+        StepScaffold(title: "Who’s behind the lore?", note: "Make it yours. Your name and TikTok handle stay on this device. Both are optional.") {
+            VStack(alignment: .leading, spacing: 16) {
+                ChunkyField(label: "Your name", placeholder: "Alex", text: Binding(
+                    get: { profile.creatorName },
+                    set: { profile.displayName = $0 }
+                ))
+                ChunkyField(label: "TikTok @", placeholder: "@yourhandle", text: Binding(
+                    get: { profile.accountHandle },
+                    set: { profile.tiktokHandle = $0 }
+                ))
+                Text("This is a profile label, not a connected TikTok account.")
+                    .font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
+            }
         }
     }
 
     private var goalStep: some View {
         StepScaffold(title: "What are you building toward?", note: "Your recaps lead with the numbers that matter for this.") {
             VStack(spacing: 10) {
-                ForEach(Array(CreatorGoal.allCases.enumerated()), id: \.element) { i, goal in
+                ForEach(Swift.Array(CreatorGoal.allCases.enumerated()), id: \.element) { i, goal in
                     ChoiceCard(title: goal.title, subtitle: goal.blurb, symbol: goal.symbol, selected: profile.goal == goal, tone: Tone.cycle[i % 5]) { profile.goal = goal }
                 }
             }
@@ -111,22 +138,45 @@ struct OnboardingView: View {
     private var formatStep: some View {
         StepScaffold(title: "How do you usually film?", note: "Quest examples will match your format.") {
             VStack(spacing: 10) {
-                ForEach(Array(ContentFormat.allCases.enumerated()), id: \.element) { i, f in
+                ForEach(Swift.Array(ContentFormat.allCases.enumerated()), id: \.element) { i, f in
                     ChoiceCard(title: f.title, symbol: f.symbol, selected: profile.format == f, tone: Tone.cycle[(i + 2) % 5]) { profile.format = f }
                 }
             }
         }
     }
 
-    private var scheduleStep: some View {
-        StepScaffold(title: "Pick a pace you can keep.", note: "Fuel rewards posting on your own schedule. Change or pause it anytime.") {
-            ScheduleEditor(schedule: $profile.schedule)
+    private var paceStep: some View {
+        StepScaffold(title: "Find your pace.", note: "Choose a realistic weekly target. Fuel rewards showing up, not going viral.") {
+            Panel {
+                ChunkyStepper(value: $profile.schedule.postsPerWeek, range: 1...14, unit: { $0 == 1 ? "post a week" : "posts a week" })
+                    .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private var daysStep: some View {
+        StepScaffold(title: "When does filming fit?", note: "Pick the days you usually have time. Posting any day still counts. Reminders are optional.") {
+            VStack(alignment: .leading, spacing: 16) {
+                FlowLayout(spacing: 8) {
+                    ForEach(Weekday.displayOrder) { day in
+                        ChoiceChip(title: day.short, selected: profile.schedule.preferredDays.contains(day), tone: .lime) {
+                            if profile.schedule.preferredDays.contains(day) {
+                                profile.schedule.preferredDays.remove(day)
+                            } else {
+                                profile.schedule.preferredDays.insert(day)
+                            }
+                        }
+                    }
+                }
+                Text(profile.schedule.preferredDays.isEmpty ? "Flexible schedule" : "\(profile.schedule.preferredDays.count) preferred days")
+                    .font(.label(.subheadline)).foregroundStyle(PL.inkSoft)
+            }
         }
     }
 
     private var avatarStep: some View {
         StepScaffold(title: "Meet your co-pilot.", note: "It reacts to every recap. More gear unlocks as you earn Fuel.") {
-            AvatarPicker(avatar: $profile.avatar, unlockedFuel: 0)
+            AvatarPicker(avatar: $profile.avatar, unlockedFuel: model.personal.totalFuel)
         }
     }
 
@@ -135,10 +185,13 @@ struct OnboardingView: View {
             SceneFrame(outcome: .state(.galaxy)) {
                 AvatarScene(avatar: profile.avatar, outcome: .state(.galaxy), characterHeight: 0.6).frame(height: 300)
             }
-            Text("You're set.").font(.display(.largeTitle))
+            Text(profile.creatorName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "You’re set." : "You’re set, \(profile.creatorName)!").font(.display(.largeTitle))
             Text("\(profile.goal.title), \(profile.nicheLabel.lowercased()), \(profile.schedule.postsPerWeek) post\(profile.schedule.postsPerWeek == 1 ? "" : "s") a week.")
                 .font(.copy(.body)).foregroundStyle(PL.ink.opacity(0.85))
-            Button("Log my first post") { model.completeOnboarding(profile: profile, startWithDemo: false) }.buttonStyle(.plLime)
+            Text("\(profile.format.title) · \(profile.schedule.preferredDays.isEmpty ? "Flexible days" : Weekday.displayOrder.filter { profile.schedule.preferredDays.contains($0) }.map(\.short).joined(separator: ", "))")
+                .font(.copy(.subheadline)).foregroundStyle(PL.inkSoft)
+            Text("Change any of this later in You / Settings.").font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
+            Button("Enter Postlore") { model.completeOnboarding(profile: profile, startWithDemo: false) }.buttonStyle(.plLime)
             Button("Explore a sample journey first") { model.completeOnboarding(profile: profile, startWithDemo: true) }.buttonStyle(.plQuiet)
             Text("The sample journey uses made-up numbers and is kept apart from your own posts.")
                 .font(.label(.footnote)).foregroundStyle(PL.inkSoft)

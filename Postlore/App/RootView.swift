@@ -5,7 +5,7 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            if model.settings.hasOnboarded {
+            if model.settings.hasOnboarded && model.settings.creatorSetupVersion == 1 {
                 MainTabs()
             } else {
                 OnboardingView()
@@ -50,7 +50,7 @@ struct MainTabs: View {
         .sheet(item: $model.sheet) { sheet in
             Group {
                 switch sheet {
-                case .addPost: PostEditorView(editing: nil)
+                case .addPost: PostImportFlowView()
                 case .editPost(let id): PostEditorView(editing: id)
                 case .settings: ProfileView(asSheet: true)
                 case .avatar: AvatarEditorView()

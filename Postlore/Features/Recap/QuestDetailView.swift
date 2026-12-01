@@ -41,7 +41,7 @@ struct QuestDetailView: View {
                 .padding(20)
                 .chunk(.lime, radius: 28, lip: 6)
 
-                block("For example", "lightbulb.fill", .sun, t.example(for: model.profile.format, niche: model.profile.niche))
+                block("For example", "lightbulb.fill", .sun, t.example(for: model.profile.format, niche: model.profile.niche, customNiche: model.profile.customNiche))
                 block("Why this one", "magnifyingglass", .lavender, quest.motivation + (source.map { " From your recap of “\($0.title)”." } ?? ""))
                 block("Afterward", "chart.bar.fill", .sky, t.compareAfter + " One post can't prove a change caused a result, but it's a useful signal.")
             }

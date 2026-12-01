@@ -16,9 +16,15 @@ struct QuestTemplate {
         self.examples = examples
     }
 
-    func example(for format: ContentFormat, niche: ContentNiche) -> String {
+    func example(for format: ContentFormat, niche: ContentNiche, customNiche: String = "") -> String {
         let raw = examples[format] ?? examples[.mixed] ?? ""
-        return raw.replacingOccurrences(of: "{topic}", with: niche.exampleTopic)
+        let topic = customNiche.trimmingCharacters(in: .whitespacesAndNewlines)
+        let example = raw.replacingOccurrences(of: "{topic}", with: niche == .other && !topic.isEmpty ? topic : niche.exampleTopic)
+        switch format {
+        case .voiceover: return "For your voiceover and B-roll: " + example
+        case .faceless: return "Use captions and visuals instead of speaking to camera: " + example
+        default: return example
+        }
     }
 }
 

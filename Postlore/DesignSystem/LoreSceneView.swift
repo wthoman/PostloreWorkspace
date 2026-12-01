@@ -1,4 +1,5 @@
 import SwiftUI
+import Darwin
 
 enum SceneKind: Equatable, Hashable {
     case state(LoreState)
@@ -31,7 +32,15 @@ struct LoreSceneView: View {
         TimelineView(.animation(minimumInterval: 1 / 20, paused: !live)) { timeline in
             let t = live ? timeline.date.timeIntervalSinceReferenceDate : 0
             Canvas { ctx, size in
-                SceneRenderer.draw(&ctx, size: size, kind: kind, groundLevel: groundLevel, motif: motifAnchor, t: t)
+                var context = ctx
+                SceneRenderer.draw(
+                    &context,
+                    size: size,
+                    kind: kind,
+                    groundLevel: groundLevel,
+                    motif: motifAnchor,
+                    t: t
+                )
             }
         }
         .accessibilityHidden(true)
@@ -117,8 +126,16 @@ enum SceneRenderer {
                 let a0 = Double(i) / 14 * 2 * .pi, a1 = a0 + .pi / 14
                 var ray = Path()
                 ray.move(to: .zero)
-                ray.addLine(to: CGPoint(x: cos(a0) * R, y: sin(a0) * R))
-                ray.addLine(to: CGPoint(x: cos(a1) * R, y: sin(a1) * R))
+                ray.addLine(to: CGPoint(
+                    x: CGFloat(Darwin.cos(a0)) * R,
+                    y: CGFloat(Darwin.sin(a0)) * R
+                ))
+
+                ray.addLine(to: CGPoint(
+                    x: CGFloat(Darwin.cos(a1)) * R,
+                    y: CGFloat(Darwin.sin(a1)) * R
+                ))
+
                 ray.closeSubpath()
                 rays.fill(ray, with: .color(st.accent.opacity(0.28)))
             }

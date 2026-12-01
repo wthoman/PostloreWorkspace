@@ -97,7 +97,8 @@ enum CharacterRenderer {
         if config.accessory == .antenna { drawAntenna(&c, p: p) }
         for arm in arms where !arm.front { drawArm(&c, arm, p: p) }
         drawBody(&c, p: p)
-        drawFace(&c, mood: mood, p: p, t: t)
+        drawClothing(&c, config.clothing, p: p)
+        drawFace(&c, mood: mood, p: p, t: t, eyeStyle: config.eyeStyle, mouthStyle: config.mouthStyle)
         drawAccessory(&c, config.accessory, p: p)
         for arm in arms where arm.front { drawArm(&c, arm, p: p) }
         if mood == .calm { drawLantern(&c, t: t) }
@@ -158,6 +159,64 @@ enum CharacterRenderer {
         ctx.stroke(body, with: .color(p.line), style: StrokeStyle(lineWidth: 3, lineJoin: .round))
     }
 
+    // MARK: Clothing
+
+    private static func drawClothing(_ ctx: inout GraphicsContext, _ clothing: AvatarClothing, p: CharacterPalette) {
+        switch clothing {
+        case .none:
+            return
+        case .hoodie:
+            // A hood and torso garment
+            var torso = Path(roundedRect: CGRect(x: 50, y: 86, width: 100, height: 60), cornerRadius: 16, style: .continuous)
+            ctx.fill(torso, with: .color(Color(hex: 0x6B7EFF)))
+            ctx.stroke(torso, with: .color(p.line), lineWidth: 2.6)
+            var hood = Path(roundedRect: CGRect(x: 64, y: 58, width: 72, height: 40), cornerRadius: 18, style: .continuous)
+            ctx.stroke(hood, with: .color(p.line), lineWidth: 2.2)
+        case .graphicTee:
+            var tee = Path(roundedRect: CGRect(x: 56, y: 92, width: 88, height: 52), cornerRadius: 12, style: .continuous)
+            ctx.fill(tee, with: .color(Color(hex: 0xFFFFFF)))
+            ctx.stroke(tee, with: .color(p.line), lineWidth: 2.2)
+            ctx.fill(starPath(center: CGPoint(x: 100, y: 116), radius: 7, rotation: 0), with: .color(PL.violet))
+        case .varsityJacket:
+            var jacket = Path(roundedRect: CGRect(x: 54, y: 86, width: 92, height: 64), cornerRadius: 14, style: .continuous)
+            ctx.fill(jacket, with: .color(Color(hex: 0xFF8FD3)))
+            ctx.stroke(jacket, with: .color(p.line), lineWidth: 2.6)
+            ctx.stroke(Path(roundedRect: CGRect(x: 54, y: 86, width: 92, height: 64), cornerRadius: 14, style: .continuous), with: .color(Color.white.opacity(0.4)), lineWidth: 3)
+        case .babyTee:
+            var tee = Path(roundedRect: CGRect(x: 60, y: 98, width: 80, height: 44), cornerRadius: 10, style: .continuous)
+            ctx.fill(tee, with: .color(Color(hex: 0xFFD27A)))
+            ctx.stroke(tee, with: .color(p.line), lineWidth: 2.2)
+        case .zipUp:
+            var zip = Path(roundedRect: CGRect(x: 56, y: 90, width: 88, height: 58), cornerRadius: 12, style: .continuous)
+            ctx.fill(zip, with: .color(Color(hex: 0xB3D3FA)))
+            ctx.stroke(zip, with: .color(p.line), lineWidth: 2.2)
+            var seam = Path(); seam.move(to: CGPoint(x: 100, y: 90)); seam.addLine(to: CGPoint(x: 100, y: 148))
+            ctx.stroke(seam, with: .color(p.line), lineWidth: 2)
+        case .spaceSuit:
+            var suit = Path(roundedRect: CGRect(x: 48, y: 84, width: 104, height: 70), cornerRadius: 18, style: .continuous)
+            ctx.fill(suit, with: .color(Color(hex: 0xE7DEFF)))
+            ctx.stroke(suit, with: .color(p.line), lineWidth: 2.6)
+            ctx.fill(Path(ellipseIn: CGRect(x: 86, y: 106, width: 28, height: 20)), with: .color(PL.sky))
+        case .pufferVest:
+            var vest = Path(roundedRect: CGRect(x: 58, y: 92, width: 84, height: 50), cornerRadius: 12, style: .continuous)
+            ctx.fill(vest, with: .color(Color(hex: 0xFFCB3D)))
+            ctx.stroke(vest, with: .color(p.line), lineWidth: 2.4)
+            for y in stride(from: 104, through: 132, by: 12) {
+                ctx.stroke(Path(CGRect(x: 60, y: CGFloat(y), width: 80, height: 0)), with: .color(p.line.opacity(0.5)), lineWidth: 2)
+            }
+        case .tennisDress:
+            var bodice = Path(roundedRect: CGRect(x: 60, y: 90, width: 80, height: 46), cornerRadius: 12, style: .continuous)
+            ctx.fill(bodice, with: .color(Color(hex: 0xFFFFFF)))
+            ctx.stroke(bodice, with: .color(p.line), lineWidth: 2.2)
+            var skirt = Path(); skirt.move(to: CGPoint(x: 60, y: 134)); skirt.addQuadCurve(to: CGPoint(x: 140, y: 134), control: CGPoint(x: 100, y: 156))
+            ctx.stroke(skirt, with: .color(p.line), lineWidth: 2)
+        case .oversizedSweater:
+            var sw = Path(roundedRect: CGRect(x: 48, y: 86, width: 104, height: 68), cornerRadius: 18, style: .continuous)
+            ctx.fill(sw, with: .color(Color(hex: 0xB9DE1E)))
+            ctx.stroke(sw, with: .color(p.line), lineWidth: 2.6)
+        }
+    }
+
     // MARK: Arms
 
     private static func pose(_ mood: AvatarMood, t: Double) -> [Arm] {
@@ -196,7 +255,14 @@ enum CharacterRenderer {
 
     // MARK: Face
 
-    private static func drawFace(_ ctx: inout GraphicsContext, mood: AvatarMood, p: CharacterPalette, t: Double) {
+    private static func drawFace(_ ctx: inout GraphicsContext, mood: AvatarMood, p: CharacterPalette, t: Double, eyeStyle: AvatarEyeStyle?, mouthStyle: AvatarMouthStyle?) {
+        // If explicit styles are provided, draw those; else fall back to mood-based rendering.
+        if eyeStyle != nil || mouthStyle != nil {
+            drawEyes(&ctx, style: eyeStyle, p: p, t: t)
+            drawMouth(&ctx, style: mouthStyle, p: p)
+            return
+        }
+        // Fallback to existing mood-driven face
         let blinking = t > 0 && t.truncatingRemainder(dividingBy: 4.6) < 0.12
         let eyes = [CGPoint(x: 82, y: 94), CGPoint(x: 120, y: 94)]
 
@@ -265,6 +331,54 @@ enum CharacterRenderer {
             ctx.stroke(brow, with: .color(p.line), style: StrokeStyle(lineWidth: 3, lineCap: .round))
         }
         drawMouth(&ctx, mood: mood, p: p)
+    }
+
+    private static func drawEyes(_ ctx: inout GraphicsContext, style: AvatarEyeStyle?, p: CharacterPalette, t: Double) {
+        let centers = [CGPoint(x: 82, y: 94), CGPoint(x: 120, y: 94)]
+        guard let style else { return }
+        switch style {
+        case .sleepy:
+            for e in centers { var arc = Path(); arc.move(to: CGPoint(x: e.x - 9, y: e.y + 3)); arc.addQuadCurve(to: CGPoint(x: e.x + 9, y: e.y + 3), control: CGPoint(x: e.x, y: e.y + 8)); ctx.stroke(arc, with: .color(eyeInk), style: StrokeStyle(lineWidth: 4, lineCap: .round)) }
+        case .happy, .closedSmiling:
+            for e in centers { var arc = Path(); arc.move(to: CGPoint(x: e.x - 9, y: e.y + 3)); arc.addQuadCurve(to: CGPoint(x: e.x + 9, y: e.y + 3), control: CGPoint(x: e.x, y: e.y - 9)); ctx.stroke(arc, with: .color(eyeInk), style: StrokeStyle(lineWidth: 4, lineCap: .round)) }
+        case .sparkly:
+            for e in centers { ctx.fill(sparkle(center: e, radius: 9), with: .color(Color(hex: 0xFFE27A))) }
+        case .star:
+            for e in centers { ctx.fill(starPath(center: e, radius: 7.5, rotation: 0), with: .color(Color(hex: 0xFFE27A))) }
+        case .heart:
+            for e in centers { var heart = Path(); heart.addRoundedRect(in: CGRect(x: e.x - 6, y: e.y - 6, width: 12, height: 12), cornerSize: CGSize(width: 6, height: 6)); ctx.fill(heart, with: .color(PL.pink)) }
+        case .sideEye:
+            for (i, e) in centers.enumerated() { let dir: CGFloat = i == 0 ? -1 : 1; let rect = CGRect(x: e.x - 9, y: e.y - 10, width: 18, height: 20); ctx.fill(Path(ellipseIn: rect), with: .color(eyeInk)); ctx.fill(Path(ellipseIn: CGRect(x: e.x + 2 * dir, y: e.y + 2, width: 5, height: 5)), with: .color(.white)) }
+        case .confident:
+            for e in centers { let rect = CGRect(x: e.x - 9, y: e.y - 10, width: 18, height: 20); ctx.fill(Path(ellipseIn: rect), with: .color(eyeInk)) }
+        case .sad:
+            for e in centers { var arc = Path(); arc.move(to: CGPoint(x: e.x - 9, y: e.y + 5)); arc.addQuadCurve(to: CGPoint(x: e.x + 9, y: e.y + 5), control: CGPoint(x: e.x, y: e.y + 0)); ctx.stroke(arc, with: .color(eyeInk), style: StrokeStyle(lineWidth: 4, lineCap: .round)) }
+        case .angry:
+            for (i, e) in centers.enumerated() { let by = e.y - 20; var brow = Path(); brow.move(to: CGPoint(x: e.x - 9, y: by - (i == 0 ? -3 : 3))); brow.addQuadCurve(to: CGPoint(x: e.x + 9, y: by + (i == 0 ? 3 : -3)), control: CGPoint(x: e.x, y: by - 6)); ctx.stroke(brow, with: .color(eyeInk), style: StrokeStyle(lineWidth: 3, lineCap: .round)) }
+        }
+    }
+
+    private static func drawMouth(_ ctx: inout GraphicsContext, style: AvatarMouthStyle?, p: CharacterPalette) {
+        let cx: CGFloat = 101, cy: CGFloat = 116
+        guard let style else { return }
+        switch style {
+        case .softSmile:
+            var m = Path(); m.move(to: CGPoint(x: cx - 7, y: cy - 1)); m.addQuadCurve(to: CGPoint(x: cx + 7, y: cy - 1), control: CGPoint(x: cx, y: cy + 6)); ctx.stroke(m, with: .color(eyeInk), style: StrokeStyle(lineWidth: 2.8, lineCap: .round))
+        case .bigSmile:
+            var m = Path(); m.move(to: CGPoint(x: cx - 10, y: cy - 3)); m.addCurve(to: CGPoint(x: cx + 10, y: cy - 3), control1: CGPoint(x: cx - 8, y: cy + 12), control2: CGPoint(x: cx + 8, y: cy + 12)); m.closeSubpath(); ctx.fill(m, with: .color(eyeInk))
+        case .smirk:
+            var m = Path(); m.move(to: CGPoint(x: cx - 8, y: cy - 1)); m.addQuadCurve(to: CGPoint(x: cx + 9, y: cy - 3), control: CGPoint(x: cx + 2, y: cy + 7)); ctx.stroke(m, with: .color(eyeInk), style: StrokeStyle(lineWidth: 2.8, lineCap: .round))
+        case .openHappy:
+            var r = CGRect(x: cx - 6, y: cy - 4, width: 12, height: 13); ctx.fill(Path(ellipseIn: r), with: .color(eyeInk))
+        case .surprised:
+            ctx.fill(Path(ellipseIn: CGRect(x: cx - 4, y: cy - 6, width: 8, height: 12)), with: .color(eyeInk))
+        case .pout:
+            var m = Path(); m.move(to: CGPoint(x: cx - 6, y: cy)); m.addQuadCurve(to: CGPoint(x: cx + 6, y: cy), control: CGPoint(x: cx, y: cy + 6)); ctx.stroke(m, with: .color(eyeInk), style: StrokeStyle(lineWidth: 2.8, lineCap: .round))
+        case .wavyWorried:
+            var m = Path(); m.move(to: CGPoint(x: cx - 8, y: cy)); m.addQuadCurve(to: CGPoint(x: cx - 2, y: cy + 2), control: CGPoint(x: cx - 6, y: cy + 4)); m.addQuadCurve(to: CGPoint(x: cx + 4, y: cy - 2), control: CGPoint(x: cx, y: cy - 6)); m.addQuadCurve(to: CGPoint(x: cx + 8, y: cy), control: CGPoint(x: cx + 6, y: cy + 4)); ctx.stroke(m, with: .color(eyeInk), style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
+        case .laughing:
+            var m = Path(); m.move(to: CGPoint(x: cx - 10, y: cy - 3)); m.addCurve(to: CGPoint(x: cx + 10, y: cy - 3), control1: CGPoint(x: cx - 8, y: cy + 12), control2: CGPoint(x: cx + 8, y: cy + 12)); m.closeSubpath(); ctx.fill(m, with: .color(eyeInk))
+        }
     }
 
     private static func drawMouth(_ ctx: inout GraphicsContext, mood: AvatarMood, p: CharacterPalette) {

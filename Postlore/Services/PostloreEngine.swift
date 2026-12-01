@@ -61,7 +61,7 @@ struct PostloreEngine {
     /// Edits details, and adds a new timestamped snapshot when the numbers changed.
     /// Never awards Fuel and keeps the original fingerprint.
     @discardableResult
-    func updatePost(_ id: UUID, with input: PostInput, data: inout PostloreData) -> Bool {
+    func updatePost(_ id: UUID, with input: PostInput, data: inout PostloreData, source: DataSource? = nil) -> Bool {
         guard let i = data.posts.firstIndex(where: { $0.id == id }) else { return false }
         var post = data.posts[i]
         post.title = input.title
@@ -70,7 +70,7 @@ struct PostloreEngine {
         post.durationSeconds = input.durationSeconds
         var metricsChanged = false
         if post.latestMetrics != input.metrics {
-            post.snapshots.append(MetricSnapshot(recordedAt: clock.now, metrics: input.metrics, source: post.source))
+            post.snapshots.append(MetricSnapshot(recordedAt: clock.now, metrics: input.metrics, source: source ?? post.source))
             metricsChanged = true
         }
         data.posts[i] = post

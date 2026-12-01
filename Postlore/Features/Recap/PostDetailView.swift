@@ -86,6 +86,7 @@ struct PendingRecapView: View {
                         MetricTile(symbol: "clock.fill", value: Fmt.relative(snap.recordedAt, now: model.now), label: "Last recorded", tone: .lavender)
                     }
                 }
+                SnapshotHistoryView(post: post)
                 Button("Update numbers") { model.sheet = .editPost(post.id) }.buttonStyle(model.isDemo ? .plQuiet : .plLime)
                 if model.isDemo {
                     Button("Skip ahead a day") { withAnimation { model.skipAheadOneDay() } }.buttonStyle(.plLime)
@@ -127,6 +128,7 @@ struct RecapView: View {
                     nextMoveSection.id("move")
                     if let checkIn = recap.checkIn { checkInSection(checkIn).id("checkin") }
                     detailsSection.id("details")
+                    SnapshotHistoryView(post: recap.post)
                 }
                 .foregroundStyle(PL.ink)
                 .padding(.horizontal, Space.margin)
@@ -594,4 +596,60 @@ struct BarLine: View {
     let m = AppModel.preview(.fullJourney)
     let id = m.data.postsByDate.last?.id ?? UUID()
     return NavigationStack { PostDetailView(postID: id) }.environment(m)
+}
+
+
+// MARK: - Historical screenshot and manual snapshots
+private struct SnapshotHistoryView: View {
+    let post: Post
+
+    private var snapshots: [MetricSnapshot] {
+        post.snapshots.sorted { $0.recordedAt < $1.recordedAt }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "Post growth", trailing: "\(snapshots.count) readings")
+            Panel {
+                if snapshots.count > 1 {
+                    Chart(snapshots) { snapshot in
+                        LineMark(x: .value("Recorded", snapshot.recordedAt), y: .value("Views", snapshot.metrics.views))
+                            .foregroundStyle(PL.violet)
+                        PointMark(x: .value("Recorded", snapshot.recordedAt), y: .value("Views", snapshot.metrics.views))
+                            .foregroundStyle(PL.violet)
+                    }
+                    .frame(height: 140)
+                } else {
+                    Text("Import updated analytics for this video to see its growth.")
+                        .font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
+                }
+                ForEach(snapshots.reversed()) { snapshot in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(snapshot.recordedAt.formatted(date: .abbreviated, time: .shortened))
+                                .font(.label(.footnote))
+                            Text(snapshot.source.label).font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
+                        }
+                        Spacer()
+                        Text("\(Fmt.count(snapshot.metrics.views)) views").font(.label(.body))
+                    }
+                }
+                if let latest = post.latestMetrics {
+                    if let seconds = latest.totalPlaySeconds {
+                        Text("Total play time: \(Fmt.seconds(seconds))").font(.copy(.footnote))
+                    }
+                    if let traffic = latest.trafficSourcePercentages {
+                        ForEach(traffic.keys.sorted(), id: \.self) { key in
+                            HStack {
+                                Text(key)
+                                Spacer()
+                                Text(Fmt.percent((traffic[key] ?? 0) / 100, digits: 1))
+                            }
+                            .font(.copy(.footnote))
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
