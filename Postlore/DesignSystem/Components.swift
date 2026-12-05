@@ -603,6 +603,18 @@ struct PostsGlyph: Shape {
     }
 }
 
+/// Insights: three rising bars.
+struct InsightsGlyph: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        let w = r.width, h = r.height, bw = w * 0.24, rad = CGSize(width: bw * 0.4, height: bw * 0.4)
+        p.addRoundedRect(in: CGRect(x: w * 0.04, y: h * 0.52, width: bw, height: h * 0.46), cornerSize: rad)
+        p.addRoundedRect(in: CGRect(x: w * 0.38, y: h * 0.28, width: bw, height: h * 0.70), cornerSize: rad)
+        p.addRoundedRect(in: CGRect(x: w * 0.72, y: h * 0.04, width: bw, height: h * 0.94), cornerSize: rad)
+        return p
+    }
+}
+
 /// Journey: a flag on a winding path.
 struct JourneyGlyph: Shape {
     func path(in r: CGRect) -> Path {

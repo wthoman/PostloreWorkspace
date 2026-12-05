@@ -41,7 +41,8 @@ struct QuestDetailView: View {
                 .padding(20)
                 .chunk(.lime, radius: 28, lip: 6)
 
-                block("For example", "lightbulb.fill", .sun, t.example(for: model.profile.format, niche: model.profile.niche, customNiche: model.profile.customNiche))
+                block("For example", "lightbulb.fill", .sun, t.example(for: model.profile.format, niche: model.profile.niche, customNiche: model.profile.customNiche)
+                      + (model.personal.profile.audience?.nilIfBlank.map { "\n\nPicture \($0) watching. Would this make them stay?" } ?? ""))
                 block("Why this one", "magnifyingglass", .lavender, quest.motivation + (source.map { " From your recap of “\($0.title)”." } ?? ""))
                 block("Afterward", "chart.bar.fill", .sky, t.compareAfter + " One post can't prove a change caused a result, but it's a useful signal.")
             }
@@ -59,8 +60,8 @@ struct QuestDetailView: View {
         VStack(spacing: 6) {
             switch quest.status {
             case .accepted:
-                Button("I posted. Log it") { model.sheet = .addPost }.buttonStyle(.plInk)
-                Text("Your active quest. We'll ask about it when you log your next post.")
+                Button("I posted it. Add the post") { model.sheet = .addPost }.buttonStyle(.plInk)
+                Text("Your active quest. We'll ask about it when you add your next post.")
                     .font(.label(.footnote)).foregroundStyle(PL.inkSoft).multilineTextAlignment(.center)
             case .attempted:
                 let post = model.data.attempts.first { $0.questID == quest.id && $0.tried }.flatMap { model.data.post($0.postID) }

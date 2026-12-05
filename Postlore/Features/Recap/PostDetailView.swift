@@ -85,6 +85,14 @@ struct PendingRecapView: View {
                         MetricTile(symbol: "play.fill", value: Fmt.count(m.views), label: "Views so far", tone: .sky)
                         MetricTile(symbol: "clock.fill", value: Fmt.relative(snap.recordedAt, now: model.now), label: "Last recorded", tone: .lavender)
                     }
+                    earlyRead(post, snap)
+                }
+                if post.needsLink {
+                    Button { model.sheet = .editPost(post.id) } label: {
+                        Label("Add this post's TikTok link", systemImage: "link.badge.plus").font(.label(.subheadline)).foregroundStyle(PL.violet)
+                            .frame(minHeight: 40)
+                    }
+                    .buttonStyle(.plain)
                 }
                 SnapshotHistoryView(post: post)
                 Button("Update numbers") { model.sheet = .editPost(post.id) }.buttonStyle(model.isDemo ? .plQuiet : .plLime)
@@ -99,6 +107,32 @@ struct PendingRecapView: View {
             .padding(.bottom, 24)
         }
         .scrollIndicators(.hidden)
+    }
+}
+
+extension PendingRecapView {
+    /// An early, clearly labeled comparison with earlier posts at a similar age. Not a Lore State.
+    @ViewBuilder func earlyRead(_ post: Post, _ snap: MetricSnapshot) -> some View {
+        let signals = PostSignals.compute(for: post, snapshot: snap, history: model.data.posts, config: model.config)
+        if let c = signals[.views], c.hasBaseline, let base = c.baseline {
+            let hours = Int((Analytics.age(of: snap, in: post) / 3600).rounded())
+            DataGroup {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Early read").font(.label(.subheadline))
+                        Spacer()
+                        if let ch = Fmt.change(c) { DeltaChip(text: ch, up: (c.ratio ?? 1) >= 1) }
+                    }
+                    Text("\(Fmt.count(c.current)) views at about \(hours) hours, vs a median of \(Fmt.count(base)) for your last \(InsightsEngine.posts(c.baselineCount)) at a similar point.")
+                        .font(.copy(.subheadline)).fixedSize(horizontal: false, vertical: true)
+                    if c.comparableCount < c.baselineCount {
+                        Text("\(InsightsEngine.posts(c.baselineCount - c.comparableCount)) were read at a different age, so this is rough.").font(.copy(.caption)).foregroundStyle(PL.inkSoft)
+                    }
+                    Text("Posts keep growing. The full recap waits so every post is compared fairly.").font(.copy(.caption)).foregroundStyle(PL.inkSoft)
+                }
+                .padding(.vertical, 12)
+            }
+        }
     }
 }
 
@@ -188,6 +222,17 @@ struct RecapView: View {
             .accessibilityLabel("Your post entered \(stateWord). Your co-pilot is \(AvatarMood.forOutcome(outcome).description).")
 
             VStack(alignment: .leading, spacing: 8) {
+                if ImageStore.image(named: recap.post.coverFileName) != nil {
+                    HStack(spacing: 12) {
+                        PostCover(post: recap.post, width: 54, avatar: model.profile.avatar)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(recap.post.coverSource?.label ?? "").font(.copy(.caption)).foregroundStyle(PL.inkSoft)
+                            if let url = recap.post.url.flatMap(URL.init(string:)) {
+                                Link("Open on TikTok", destination: url).font(.label(.footnote)).tint(PL.violet)
+                            }
+                        }
+                    }
+                }
                 HStack(spacing: 8) {
                     Text(recap.post.title).lineLimit(1)
                     Text("·")
@@ -250,7 +295,10 @@ struct RecapView: View {
 
     private var usualSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SectionHeader(title: "Compared with your usual")
+            HStack(spacing: 2) {
+                SectionHeader(title: "Compared with your usual")
+                MetricInfoButton(term: .typical)
+            }
             Panel {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text(input.ratio.map(Fmt.multiplier) ?? Fmt.value(input.currentValue, for: input.metric))
@@ -277,6 +325,13 @@ struct RecapView: View {
                 Text(baselineNote).font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
                 if let note = input.fallbackNote { Text(note).font(.copy(.footnote)).foregroundStyle(PL.inkSoft) }
                 if let proxy = input.metric.proxyNote { Text(proxy).font(.copy(.footnote)).foregroundStyle(PL.inkSoft) }
+                if let g = recap.record.goal, g != model.profile.goal {
+                    Text("Made when your goal was “\(g.title)”. It keeps that measure so your history doesn't shift.")
+                        .font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
+                }
+                HStack(spacing: 4) {
+                    TermText(text: "What is \(input.metric.title.lowercased())?", term: MetricTerm.forKind(input.metric), font: .label(.footnote))
+                }
             }
             .accessibilityElement(children: .combine)
 
@@ -322,18 +377,27 @@ struct RecapView: View {
 
     private var suggestSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SectionHeader(title: "What the numbers suggest")
-            ForEach(Array(recap.insights.enumerated()), id: \.offset) { i, text in
+            SectionHeader(title: "What the numbers show")
+            ForEach(Array(recap.notes.enumerated()), id: \.offset) { i, note in
                 HStack(alignment: .top, spacing: 14) {
                     Text("\(i + 1)")
                         .font(.number(.headline))
                         .frame(width: 34, height: 32)
                         .chunk([Tone.lavender, .pink, .sky][i % 3], radius: 17, lip: 3)
                         .accessibilityHidden(true)
-                    Text(text).font(.copy(.body)).fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .top, spacing: 2) {
+                            Text(note.observation).font(.copy(.body)).fixedSize(horizontal: false, vertical: true)
+                            if let term = note.term { MetricInfoButton(term: term) }
+                        }
+                        if let s = note.suggestion {
+                            Text("Try: " + s).font(.copy(.subheadline)).foregroundStyle(PL.inkSoft).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                 }
+                .accessibilityElement(children: .combine)
             }
-            Text("Possibilities from your own numbers. Nobody outside TikTok can see exactly why a post was shown to more or fewer people.")
+            Text("Observations come from your own numbers. Nobody outside TikTok can see exactly why a post was shown to more or fewer people.")
                 .font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
         }
     }
@@ -599,57 +663,91 @@ struct BarLine: View {
 }
 
 
-// MARK: - Historical screenshot and manual snapshots
+// MARK: - Readings over time
+
+/// Every reading of this post, with growth between them. Corrections are marked; nothing is overwritten silently.
 private struct SnapshotHistoryView: View {
+    @Environment(AppModel.self) private var model
     let post: Post
 
-    private var snapshots: [MetricSnapshot] {
-        post.snapshots.sorted { $0.recordedAt < $1.recordedAt }
-    }
+    private var snapshots: [MetricSnapshot] { post.snapshots.sorted { $0.recordedAt < $1.recordedAt } }
 
     var body: some View {
+        let snaps = snapshots
         VStack(alignment: .leading, spacing: 10) {
-            SectionHeader(title: "Post growth", trailing: "\(snapshots.count) readings")
-            Panel {
-                if snapshots.count > 1 {
-                    Chart(snapshots) { snapshot in
-                        LineMark(x: .value("Recorded", snapshot.recordedAt), y: .value("Views", snapshot.metrics.views))
+            HStack(spacing: 2) {
+                SectionHeader(title: "Readings over time", trailing: "\(snaps.count) reading\(snaps.count == 1 ? "" : "s")")
+                MetricInfoButton(term: .snapshot)
+            }
+            DataGroup {
+                if snaps.count > 1 {
+                    Chart(snaps) { s in
+                        LineMark(x: .value("Days after posting", Analytics.age(of: s, in: post) / 86_400), y: .value("Views", s.metrics.views))
                             .foregroundStyle(PL.violet)
-                        PointMark(x: .value("Recorded", snapshot.recordedAt), y: .value("Views", snapshot.metrics.views))
+                            .interpolationMethod(.monotone)
+                        PointMark(x: .value("Days after posting", Analytics.age(of: s, in: post) / 86_400), y: .value("Views", s.metrics.views))
                             .foregroundStyle(PL.violet)
                     }
-                    .frame(height: 140)
-                } else {
-                    Text("Import updated analytics for this video to see its growth.")
-                        .font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
+                    .chartXAxisLabel("Days after posting", alignment: .center)
+                    .chartYAxis {
+                        AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { v in
+                            AxisGridLine().foregroundStyle(PL.hairline)
+                            AxisValueLabel { if let d = v.as(Double.self) { Text(Fmt.count(d)) } }
+                        }
+                    }
+                    .frame(height: 130)
+                    .padding(.vertical, 12)
+                    .locksPaging()
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Views grew from \(Fmt.count(snaps.first?.metrics.views ?? 0)) to \(Fmt.count(snaps.last?.metrics.views ?? 0)) across \(snaps.count) readings.")
+                    Hairline()
                 }
-                ForEach(snapshots.reversed()) { snapshot in
-                    HStack {
+                ForEach(Array(snaps.reversed().enumerated()), id: \.element.id) { i, s in
+                    if i > 0 { Hairline() }
+                    let prev = snaps.firstIndex(of: s).flatMap { $0 > 0 ? snaps[$0 - 1] : nil }
+                    HStack(alignment: .top) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(snapshot.recordedAt.formatted(date: .abbreviated, time: .shortened))
-                                .font(.label(.footnote))
-                            Text(snapshot.source.label).font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
+                            Text(Fmt.dayTime(s.recordedAt, tz: model.profile.schedule.timeZone)).font(.label(.footnote))
+                            Text("\(ageText(s)) · \(s.source.label)\(s.correctedAt == nil ? "" : " · corrected")")
+                                .font(.copy(.caption)).foregroundStyle(PL.inkSoft)
                         }
                         Spacer()
-                        Text("\(Fmt.count(snapshot.metrics.views)) views").font(.label(.body))
-                    }
-                }
-                if let latest = post.latestMetrics {
-                    if let seconds = latest.totalPlaySeconds {
-                        Text("Total play time: \(Fmt.seconds(seconds))").font(.copy(.footnote))
-                    }
-                    if let traffic = latest.trafficSourcePercentages {
-                        ForEach(traffic.keys.sorted(), id: \.self) { key in
-                            HStack {
-                                Text(key)
-                                Spacer()
-                                Text(Fmt.percent((traffic[key] ?? 0) / 100, digits: 1))
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text("\(Fmt.count(s.metrics.views)) views").font(.label(.subheadline)).monospacedDigit()
+                            if let prev {
+                                let diff = s.metrics.views - prev.metrics.views
+                                Text("\(diff >= 0 ? "+" : "−")\(Fmt.count(abs(diff))) since last").font(.copy(.caption)).foregroundStyle(PL.inkSoft)
                             }
-                            .font(.copy(.footnote))
                         }
                     }
+                    .padding(.vertical, 9)
+                    .accessibilityElement(children: .combine)
+                }
+                if let latest = post.latestMetrics, latest.totalPlaySeconds != nil || latest.trafficSourcePercentages != nil {
+                    Hairline()
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let seconds = latest.totalPlaySeconds { Text("Total play time: \(Fmt.seconds(seconds))").font(.copy(.footnote)) }
+                        if let traffic = latest.trafficSourcePercentages {
+                            ForEach(traffic.keys.sorted(), id: \.self) { key in
+                                HStack { Text(key); Spacer(); Text(Fmt.percent((traffic[key] ?? 0) / 100, digits: 1)) }.font(.copy(.footnote))
+                            }
+                        }
+                    }
+                    .padding(.vertical, 9)
                 }
             }
+            HStack(spacing: 10) {
+                Button("Add newer numbers") { model.sheet = .editPost(post.id) }
+                    .buttonStyle(ChunkyButtonStyle(tone: .white, compact: true))
+            }
+            Text(snaps.count > 1 ? "Each reading keeps its date, so you can see how the post kept growing."
+                 : "Add newer numbers in a few days to see how this post keeps growing.")
+                .font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
         }
+    }
+
+    private func ageText(_ s: MetricSnapshot) -> String {
+        let h = Analytics.age(of: s, in: post) / 3600
+        return h < 48 ? "\(Int(h.rounded()))h after posting" : "day \(Int((h / 24).rounded())) after posting"
     }
 }

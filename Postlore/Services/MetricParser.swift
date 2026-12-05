@@ -49,6 +49,22 @@ enum MetricParser {
         return v
     }
 
+    /// Long durations such as total play time: "5400", "1:30:00", "90:00". No upper limit.
+    static func longDuration(_ raw: String, field: String) throws -> Double? {
+        let s = raw.trimmingCharacters(in: .whitespaces).lowercased().replacingOccurrences(of: ",", with: "")
+        if s.isEmpty { return nil }
+        let parts = s.split(separator: ":").map(String.init)
+        if parts.count > 1 {
+            guard parts.count <= 3, let nums = Optional(parts.compactMap(Double.init)), nums.count == parts.count,
+                  nums.allSatisfy({ $0 >= 0 }) else { throw ParseError.notANumber(field) }
+            return nums.reduce(0) { $0 * 60 + $1 }
+        }
+        let clean = s.replacingOccurrences(of: "s", with: "")
+        guard let v = Double(clean), v.isFinite else { throw ParseError.notANumber(field) }
+        guard v >= 0 else { throw ParseError.outOfRange(field) }
+        return v
+    }
+
     /// Accepts "41", "41%", "41.5". Returns 0...1.
     static func percent(_ raw: String, field: String) throws -> Double? {
         let s = raw.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "%", with: "")

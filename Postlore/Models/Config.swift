@@ -42,6 +42,29 @@ enum FuelRules {
     static let newPostWindow: TimeInterval = 7 * 24 * 3600
 }
 
+/// One earning rule, described from the constants above so the copy can't drift from the logic.
+struct FuelRuleInfo: Identifiable {
+    let reason: FuelReason
+    let amount: Int
+    let detail: String
+    var id: String { reason.rawValue }
+}
+
+extension FuelRules {
+    static func info(postsPerWeek: Int) -> [FuelRuleInfo] {
+        let cap = max(1, postsPerWeek)
+        let windowDays = Int(newPostWindow / 86_400)
+        return [
+            FuelRuleInfo(reason: .postRecorded, amount: postRecorded,
+                         detail: "For each new post published in the last \(windowDays) days, up to your target of \(cap) a week. Older posts still build your history."),
+            FuelRuleInfo(reason: .questAttempted, amount: questAttempted,
+                         detail: "When you try your active quest on a later post, whatever the results. Once per quest."),
+            FuelRuleInfo(reason: .comeback, amount: comeback,
+                         detail: "When you post again after a post landed in Eclipse. Once per Eclipse."),
+        ]
+    }
+}
+
 enum JourneyRules {
     /// How long a Liftoff lasts if no newer post replaces it.
     static let liftoffDuration: TimeInterval = 7 * 24 * 3600

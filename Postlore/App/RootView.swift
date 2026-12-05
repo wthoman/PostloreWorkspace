@@ -30,31 +30,22 @@ struct MainTabs: View {
     var body: some View {
         @Bindable var model = model
         VStack(spacing: 0) {
-            Group {
-                switch model.tab {
-                case .home:
-                    NavigationStack(path: $model.homePath) { HomeView().postDestinations() }
-                case .posts:
-                    NavigationStack(path: $model.postsPath) { PostsView().postDestinations() }
-                case .journey:
-                    NavigationStack(path: $model.journeyPath) { JourneyView().postDestinations() }
-                case .you:
-                    ProfileView()
-                }
-            }
-            .frame(maxHeight: .infinity)
-            .overlay(alignment: .bottom) { FuelRewardCard() }
+            PagedTabs()
+                .frame(maxHeight: .infinity)
+                .overlay(alignment: .bottom) { FuelRewardCard() }
             TabBar()
         }
         .background(StarCanvas())
         .sheet(item: $model.sheet) { sheet in
             Group {
                 switch sheet {
-                case .addPost: PostImportFlowView()
+                case .addPost: AddPostFlowView()
                 case .editPost(let id): PostEditorView(editing: id)
                 case .settings: ProfileView(asSheet: true)
                 case .avatar: AvatarEditorView()
                 case .quest(let id): QuestDetailView(questID: id)
+                case .fuel: FuelDetailView()
+                case .labelPosts: LabelPostsView()
                 }
             }
             .fontDesign(.rounded)
@@ -68,7 +59,69 @@ struct MainTabs: View {
     }
 }
 
-private extension View {
+/// Main destinations side by side in a paging scroll view. Swiping and the tab bar drive the same
+/// `model.tab`. Every page stays alive, so scroll position and navigation state survive switching.
+/// Swiping turns off while a detail screen is pushed (so the back swipe works), while a sheet is up,
+/// and while a finger is on a chart or slider.
+struct PagedTabs: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The page the scroll view is showing. Kept in step with `model.tab` both ways.
+    @State private var page: AppTab?
+
+    var body: some View {
+        @Bindable var model = model
+        ScrollView(.horizontal) {
+            HStack(spacing: 0) {
+                ForEach(AppTab.allCases) { tab in
+                    page(tab)
+                        .containerRelativeFrame(.horizontal)
+                        .id(tab)
+                        // Off-screen pages stay mounted but hidden from VoiceOver.
+                        .accessibilityHidden(model.tab != tab)
+                        .allowsHitTesting(model.tab == tab)
+                }
+            }
+            .scrollTargetLayout()
+        }
+        .scrollTargetBehavior(.paging)
+        .scrollPosition(id: $page)
+        .onAppear {
+            // Wait one layout pass so the pages exist before jumping to a non-first tab.
+            DispatchQueue.main.async { page = model.tab }
+        }
+        .onChange(of: model.tab) { _, tab in
+            guard page != tab else { return }
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.32)) { page = tab }
+        }
+        .onChange(of: page) { _, p in
+            if let p, p != model.tab { model.tab = p }
+        }
+        .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .scrollDisabled(!model.isAtPageRoot || model.pagingLocked || model.sheet != nil)
+        .environment(\.pagingLock) { locked in
+            if model.pagingLocked != locked { model.pagingLocked = locked }
+        }
+        .sensoryFeedback(.selection, trigger: model.tab)
+    }
+
+    @ViewBuilder private func page(_ tab: AppTab) -> some View {
+        @Bindable var model = model
+        switch tab {
+        case .home:
+            NavigationStack(path: $model.homePath) { HomeView().postDestinations() }
+        case .insights:
+            NavigationStack(path: $model.postsPath) { InsightsView().postDestinations() }
+        case .journey:
+            NavigationStack(path: $model.journeyPath) { JourneyView().postDestinations() }
+        case .you:
+            ProfileView()
+        }
+    }
+}
+
+extension View {
     func postDestinations() -> some View {
         navigationDestination(for: UUID.self) { PostDetailView(postID: $0) }
     }
@@ -76,14 +129,15 @@ private extension View {
 
 // MARK: - Tab bar
 
-/// Five equal slots: the raised add button is exactly centered.
+/// Four destinations around a raised, exactly centered add button.
 struct TabBar: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 0) {
-            item(.home, "Home") { HomeGlyph() }
-            item(.posts, "Posts") { PostsGlyph() }
+            item(.home) { HomeGlyph() }
+            item(.insights) { InsightsGlyph() }
             Button { model.sheet = .addPost } label: {
                 PlusGlyph().fill(PL.ink).frame(width: 20, height: 20)
                     .frame(width: 56, height: 48)
@@ -91,9 +145,9 @@ struct TabBar: View {
             .buttonStyle(ChunkPress(tone: .lime, radius: 18, lip: 5))
             .frame(maxWidth: .infinity)
             .offset(y: -6)
-            .accessibilityLabel("Log a post")
-            item(.journey, "Journey") { JourneyGlyph() }
-            item(.you, "You") { YouGlyph() }
+            .accessibilityLabel("Add a post")
+            item(.journey) { JourneyGlyph() }
+            item(.you) { YouGlyph() }
         }
         .padding(.horizontal, 8)
         .padding(.top, 10)
@@ -104,26 +158,28 @@ struct TabBar: View {
         }
     }
 
-    private func item<G: Shape>(_ tab: AppTab, _ title: String, glyph: () -> G) -> some View {
+    private func item<G: Shape>(_ tab: AppTab, glyph: () -> G) -> some View {
         let selected = model.tab == tab
         let g = glyph()
         return Button {
             if selected {
+                // Tapping the current tab returns to its top level.
                 switch tab {
                 case .home: model.homePath = []
-                case .posts: model.postsPath = []
+                case .insights: model.postsPath = []
                 case .journey: model.journeyPath = []
-                case .you: break
+                case .you: model.youPath = []
                 }
             }
-            withAnimation(.spring(duration: 0.3, bounce: 0.35)) { model.tab = tab }
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.32)) { model.tab = tab }
         } label: {
             VStack(spacing: 3) {
                 g.fill(selected ? PL.violet : PL.inkFaint)
                     .frame(width: 24, height: 24)
                     .scaleEffect(selected ? 1.1 : 1)
-                Text(title).font(.system(.caption2, design: .rounded, weight: .heavy))
+                Text(tab.title).font(.system(.caption2, design: .rounded, weight: .heavy))
                     .foregroundStyle(selected ? PL.violet : PL.inkFaint)
+                    .lineLimit(1).minimumScaleFactor(0.8)
             }
             .frame(maxWidth: .infinity, minHeight: 52)
             .background {
@@ -132,30 +188,47 @@ struct TabBar: View {
                         .padding(.horizontal, 6)
                 }
             }
+            .animation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0.35), value: selected)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(title)
+        .accessibilityLabel(tab.title)
         .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
-        .sensoryFeedback(.selection, trigger: selected)
+        .accessibilityHint("Swipe left or right on the page to move between destinations")
     }
 }
 
 // MARK: - Header
 
+/// Fuel sits top-left on every main page and opens the Fuel sheet.
 struct AppHeader: View {
     @Environment(AppModel.self) private var model
+    var title: String? = nil
 
     var body: some View {
         HStack(spacing: 10) {
-            Wordmark()
+            FuelButton()
             if model.isDemo { DemoBadge() }
             Spacer()
-            Button { model.tab = .journey } label: { FuelBadge(amount: model.data.totalFuel) }
-                .buttonStyle(.plain)
-                .accessibilityHint("Opens your journey")
+            if let title {
+                Text(title).font(.display(.headline)).foregroundStyle(PL.inkSoft)
+            } else {
+                Wordmark(style: .title3)
+            }
         }
         .frame(minHeight: 44)
+    }
+}
+
+struct FuelButton: View {
+    @Environment(AppModel.self) private var model
+    var large = false
+
+    var body: some View {
+        Button { model.sheet = .fuel } label: { FuelBadge(amount: model.data.totalFuel, large: large) }
+            .buttonStyle(PressableStyle())
+            .accessibilityLabel("\(model.data.totalFuel) Fuel")
+            .accessibilityHint("Shows how Fuel works and your recent activity")
     }
 }
 
@@ -192,9 +265,14 @@ struct FuelRewardCard: View {
                 .padding(.horizontal, 14)
                 .padding(.bottom, 10)
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .scale(scale: 0.9)))
-                .onTapGesture { withAnimation { model.fuelReward = [] } }
+                .onTapGesture {
+                    withAnimation { model.fuelReward = [] }
+                    model.sheet = .fuel
+                }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Plus \(total) Fuel. \(events.map(\.reason.title).joined(separator: ", ")).")
+                .accessibilityHint("Opens your Fuel activity")
+                .accessibilityAddTraits(.isButton)
                 .task(id: events.map(\.id)) {
                     shown = reduceMotion ? total : 0
                     if !reduceMotion {

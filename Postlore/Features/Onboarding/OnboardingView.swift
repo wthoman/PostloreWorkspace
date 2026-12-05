@@ -85,7 +85,7 @@ struct OnboardingView: View {
             }
             .frame(height: 320)
             Text("YOUR NEXT ERA.").font(.system(size: 43, weight: .black)).italic()
-            Text("Log a post, read a plain-language recap, and get one thing to try next. Good posts and quiet ones both count.")
+            Text("Add a post, read a plain-language recap, and get one thing to try next. Good posts and quiet ones both count.")
                 .font(.copy(.body)).foregroundStyle(PL.ink.opacity(0.85))
             Button("Get started") { go(1) }.buttonStyle(.plLime).padding(.top, 4)
             Text("About a minute. No TikTok login required.")

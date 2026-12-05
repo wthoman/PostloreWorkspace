@@ -3,8 +3,6 @@ import Charts
 
 struct JourneyView: View {
     @Environment(AppModel.self) private var model
-    @State private var showAllFuel = false
-    @State private var showRules = false
 
     var body: some View {
         ScrollView {
@@ -102,119 +100,36 @@ struct JourneyView: View {
     // MARK: Fuel
 
     private var fuelSection: some View {
-        let events = model.data.fuelEvents.sorted {
-            $0.createdAt > $1.createdAt
-        }
-
-        return VStack(alignment: .leading, spacing: 12) {
-            SectionHeader(title: "How you earned Fuel")
-
-            Text("Earned by showing up, never by views. It never drains.")
-                .font(.copy(.subheadline))
-                .foregroundStyle(PL.inkSoft)
-
-            if events.isEmpty {
-                Text("Log a new post to earn your first Fuel.")
-                    .font(.copy(.body))
-            } else {
-                Panel(padding: 6) {
-                    VStack(spacing: 0) {
-                        ForEach(
-                            Swift.Array(
-                                (showAllFuel
-                                 ? events
-                                 : Swift.Array(events.prefix(4))).enumerated()
-                            ),
-                            id: \.element.id
-                        ) { i, e in
-
-                            if i > 0 {
-                                Rule()
-                                    .padding(.horizontal, 10)
-                            }
-
-                            HStack(spacing: 12) {
-                                IconSquare(
-                                    symbol: e.reason.symbol,
-                                    tone: [Tone.lime, .sky, .pink][i % 3],
-                                    size: 38
-                                )
-
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(e.reason.title)
-                                        .font(.label(.subheadline))
-
-                                    Text(e.note)
-                                        .font(.copy(.footnote))
-                                        .foregroundStyle(PL.inkSoft)
-                                        .lineLimit(1)
-                                }
-
-                                Spacer()
-
-                                Text("+\(e.amount)")
-                                    .font(.number(.headline))
-                                    .monospacedDigit()
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
-                                    .chunk(.sun, radius: 12, lip: 2)
-                            }
-                            .padding(10)
-                            .accessibilityElement(children: .combine)
+        let events = model.data.fuelEvents.sorted { $0.createdAt > $1.createdAt }
+        return VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "Fuel", trailing: "Effort, never views")
+            Button { model.sheet = .fuel } label: {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 12) {
+                        FuelBadge(amount: model.data.totalFuel, large: true)
+                        Text(events.isEmpty ? "Add a post this week to earn your first Fuel." : "Earned by posting on your schedule and trying quests.")
+                            .font(.copy(.footnote)).foregroundStyle(PL.inkSoft).multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").font(.footnote.weight(.heavy)).foregroundStyle(PL.inkFaint)
+                    }
+                    .padding(.vertical, 12)
+                    ForEach(events.prefix(3)) { e in
+                        Hairline()
+                        HStack {
+                            Text(e.reason.title).font(.label(.footnote))
+                            Text(e.note).font(.copy(.footnote)).foregroundStyle(PL.inkSoft).lineLimit(1)
+                            Spacer()
+                            Text("+\(e.amount)").font(.number(.footnote)).monospacedDigit()
                         }
+                        .padding(.vertical, 8)
                     }
                 }
-
-                HStack(spacing: 10) {
-                    if events.count > 4 {
-                        Button(
-                            showAllFuel
-                            ? "Show less"
-                            : "Show all \(events.count)"
-                        ) {
-                            withAnimation(.snappy) {
-                                showAllFuel.toggle()
-                            }
-                        }
-                        .buttonStyle(
-                            ChunkyButtonStyle(
-                                tone: .white,
-                                fullWidth: false,
-                                compact: true
-                            )
-                        )
-                    }
-
-                    Button(showRules ? "Hide the rules" : "How Fuel works") {
-                        withAnimation(.snappy) {
-                            showRules.toggle()
-                        }
-                    }
-                    .buttonStyle(
-                        ChunkyButtonStyle(
-                            tone: .white,
-                            fullWidth: false,
-                            compact: true
-                        )
-                    )
-                }
-
-                if showRules {
-                    Panel(tone: .sun) {
-                        Text("+\(FuelRules.postRecorded) for a new post on your schedule, up to your weekly goal.")
-
-                        Text("+\(FuelRules.questAttempted) for trying a quest, whatever the results.")
-
-                        Text("+\(FuelRules.comeback) for posting again after an Eclipse.")
-
-                        Text("Editing or re-adding a post never pays twice. Older posts build your baseline without earning Fuel.")
-                    }
-                    .font(.copy(.subheadline))
-                    .transition(
-                        .opacity.combined(with: .move(edge: .top))
-                    )
-                }
+                .foregroundStyle(PL.ink)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 4)
             }
+            .buttonStyle(ChunkPress(tone: .white, radius: 22))
+            .accessibilityHint("Opens Fuel details and activity")
         }
     }
 
@@ -474,6 +389,7 @@ struct AvatarEditorView: View {
 
     @State private var avatar = AvatarConfiguration()
     @State private var loaded = false
+    @State private var showFuel = false
 
     private let columns = [
         GridItem(.flexible(), spacing: 10),
@@ -550,14 +466,19 @@ struct AvatarEditorView: View {
                     }
                     .padding(.bottom, 8)
 
-                    HStack {
-                        Image(systemName: "bolt.fill")
-                        Text("\(fuel) Fuel").font(.number(.headline))
-                        Spacer()
-                        Text("Earn Fuel to unlock gear").font(.copy(.caption))
+                    Button { showFuel = true } label: {
+                        HStack {
+                            Image(systemName: "bolt.fill")
+                            Text("\(fuel) Fuel").font(.number(.headline))
+                            Spacer()
+                            Text("How to earn more").font(.label(.caption))
+                            Image(systemName: "chevron.right").font(.caption2.weight(.heavy))
+                        }
+                        .foregroundStyle(PL.ink)
+                        .padding(12)
                     }
-                    .padding(12)
-                    .chunk(.sun, radius: 16, lip: 2)
+                    .buttonStyle(ChunkPress(tone: .sun, radius: 16, lip: 2))
+                    .sheet(isPresented: $showFuel) { FuelDetailView().presentationBackground { StarCanvas() } }
                     .padding(.bottom, 6)
 
                     // MARK: Color Section

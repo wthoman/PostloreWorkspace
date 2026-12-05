@@ -7,6 +7,30 @@ struct PostInput: Equatable {
     var url: String?
     var durationSeconds: Int
     var metrics: PostMetrics
+    var videoID: String? = nil
+    var format: ContentFormat? = nil
+    var topic: String? = nil
+    var coverFileName: String? = nil
+    var coverSource: CoverSource? = nil
+}
+
+/// Everything about a post except its numbers.
+struct PostDetails: Equatable {
+    var title: String
+    var publishedAt: Date
+    var url: String?
+    var videoID: String?
+    var durationSeconds: Int
+    var format: ContentFormat?
+    var topic: String?
+    var coverFileName: String?
+    var coverSource: CoverSource?
+
+    init(_ post: Post) {
+        title = post.title; publishedAt = post.publishedAt; url = post.url; videoID = post.resolvedVideoID
+        durationSeconds = post.durationSeconds; format = post.format; topic = post.topic
+        coverFileName = post.coverFileName; coverSource = post.coverSource
+    }
 }
 
 /// All state transitions go through here, so the demo seed, the UI, and the tests share one rule set.
@@ -29,7 +53,9 @@ struct PostloreEngine {
         let snapshot = MetricSnapshot(recordedAt: now, metrics: input.metrics, source: source)
         let post = Post(title: input.title, publishedAt: input.publishedAt, url: input.url, durationSeconds: input.durationSeconds,
                         snapshots: [snapshot], source: source, createdAt: now,
-                        fingerprint: Post.fingerprint(title: input.title, publishedAt: input.publishedAt, url: input.url))
+                        fingerprint: Post.fingerprint(title: input.title, publishedAt: input.publishedAt, url: input.url),
+                        videoID: input.videoID ?? input.url.flatMap { TikTokLink.parse($0)?.videoID },
+                        format: input.format, topic: input.topic, coverFileName: input.coverFileName, coverSource: input.coverSource)
         let prior = data.posts.filter { $0.publishedAt < post.publishedAt }.max { $0.publishedAt < $1.publishedAt }
         data.posts.append(post)
 
@@ -76,6 +102,43 @@ struct PostloreEngine {
         data.posts[i] = post
         refreshRecaps(&data)
         return metricsChanged
+    }
+
+    /// Edits details only. Numbers, snapshots, fingerprint, and Fuel are untouched.
+    func updateDetails(_ id: UUID, with details: PostDetails, data: inout PostloreData) {
+        guard let i = data.posts.firstIndex(where: { $0.id == id }) else { return }
+        data.posts[i].title = details.title
+        data.posts[i].publishedAt = details.publishedAt
+        data.posts[i].url = details.url
+        data.posts[i].videoID = details.videoID ?? details.url.flatMap { TikTokLink.parse($0)?.videoID }
+        data.posts[i].durationSeconds = details.durationSeconds
+        data.posts[i].format = details.format
+        data.posts[i].topic = details.topic
+        data.posts[i].coverFileName = details.coverFileName
+        data.posts[i].coverSource = details.coverSource
+        refreshRecaps(&data)
+    }
+
+    /// Records the post's newer lifetime totals as a new timestamped reading. Earlier readings stay,
+    /// so growth can be analyzed. Never creates a post and never awards Fuel.
+    @discardableResult
+    func addReading(_ id: UUID, metrics: PostMetrics, source: DataSource, data: inout PostloreData) -> Bool {
+        guard let i = data.posts.firstIndex(where: { $0.id == id }), data.posts[i].latestMetrics != metrics else { return false }
+        data.posts[i].snapshots.append(MetricSnapshot(recordedAt: clock.now, metrics: metrics, source: source))
+        refreshRecaps(&data)
+        return true
+    }
+
+    /// Fixes a mistyped reading in place. It keeps its original time and is marked as corrected;
+    /// a recap built on it becomes "outdated" so the creator chooses when to refresh it.
+    @discardableResult
+    func correctReading(_ id: UUID, snapshotID: UUID, metrics: PostMetrics, data: inout PostloreData) -> Bool {
+        guard let i = data.posts.firstIndex(where: { $0.id == id }),
+              let j = data.posts[i].snapshots.firstIndex(where: { $0.id == snapshotID }),
+              data.posts[i].snapshots[j].metrics != metrics else { return false }
+        data.posts[i].snapshots[j].metrics = metrics
+        data.posts[i].snapshots[j].correctedAt = clock.now
+        return true
     }
 
     /// Removes the post. Earned Fuel stays (the ledger is append-only), and the fingerprint
@@ -125,7 +188,8 @@ struct PostloreEngine {
             computedAt: clock.now, snapshotID: result.snapshotID, input: result.input, outcome: result.outcome,
             thresholds: config.thresholds, questID: questID,
             revision: isUpdate ? (old?.revision ?? 0) + 1 : 1,
-            previousOutcome: isUpdate ? old?.outcome : nil)
+            previousOutcome: isUpdate ? old?.outcome : nil,
+            goal: data.profile.goal)
     }
 
     // MARK: Quests

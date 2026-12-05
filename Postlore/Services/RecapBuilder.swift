@@ -1,6 +1,12 @@
 import Foundation
 
 /// Everything the recap screen shows, rebuilt deterministically from the stored recap inputs.
+struct RecapNote: Equatable {
+    let observation: String
+    var suggestion: String? = nil
+    var term: MetricTerm? = nil
+}
+
 struct RecapPresentation {
     struct Best {
         let post: Post
@@ -32,11 +38,14 @@ struct RecapPresentation {
     let signals: PostSignals
     let secondary: [MetricComparison]
     let best: Best?
-    let insights: [String]
+    /// Observation first; an optional, clearly separate idea to test.
+    let notes: [RecapNote]
     let quest: Quest?
     let checkIn: CheckIn?
     let chart: [ChartPoint]
 
+    /// Plain strings for places that only need text.
+    var insights: [String] { notes.map { [$0.observation, $0.suggestion].compactMap { $0 }.joined(separator: " ") } }
     var input: ClassificationInput { record.input }
     var smallSample: Bool { input.baselineCount < 5 }
 }
@@ -62,7 +71,7 @@ enum RecapBuilder {
         return RecapPresentation(
             post: post, record: record, signals: signals, secondary: Array(secondary),
             best: best(for: post, metric: record.input.metric, current: record.input.currentValue, data: data, config: config),
-            insights: insights(signals: signals, goal: data.profile.goal, metric: record.input.metric),
+            notes: notes(signals: signals, goal: record.goal ?? data.profile.goal, metric: record.input.metric),
             quest: data.quest(record.questID),
             checkIn: checkIn(for: post, data: data, config: config),
             chart: chart(post: post, record: record, data: data, config: config))
@@ -77,8 +86,8 @@ enum RecapBuilder {
         return .init(post: top.0, value: top.1, current: current, metric: metric)
     }
 
-    static func insights(signals: PostSignals, goal: CreatorGoal, metric: MetricKind) -> [String] {
-        var out: [String] = []
+    static func notes(signals: PostSignals, goal: CreatorGoal, metric: MetricKind) -> [RecapNote] {
+        var out: [RecapNote] = []
 
         let goalMetric: CompareMetric? = switch goal {
         case .growFollowers: .followersPerView
@@ -86,46 +95,58 @@ enum RecapBuilder {
         case .driveSales: signals[.salesPerView]?.hasBaseline == true ? .salesPerView : .clicksPerView
         }
         if let gm = goalMetric, let c = signals[gm], c.hasBaseline, let base = c.baseline {
-            let nums = "\(Fmt.value(c.current, for: gm)) vs your usual \(Fmt.value(base, for: gm))"
+            let nums = "\(Fmt.value(c.current, for: gm)) vs your usual \(Fmt.value(base, for: gm)) across \(c.baselineCount) earlier posts"
+            let low = signals.isLow(gm), high = signals.isHigh(gm)
             switch gm {
             case .followersPerView:
-                out.append(signals.isLow(gm) ? "Followers per 1K views: \(nums). People watched, but fewer chose to follow than usual."
-                           : signals.isHigh(gm) ? "Followers per 1K views: \(nums). More viewers than usual decided to follow."
-                           : "Followers per 1K views: \(nums), close to your usual.")
+                out.append(RecapNote(
+                    observation: low ? "Follows per 1K views: \(nums). Fewer viewers than usual chose to follow."
+                        : high ? "Follows per 1K views: \(nums). More viewers than usual decided to follow."
+                        : "Follows per 1K views: \(nums), close to your usual.",
+                    suggestion: low ? "Giving viewers a reason to come back is one thing to test." : nil, term: .followersPerK))
             case .savesSharesPerView:
-                out.append((signals.isLow(gm) ? "Saves + shares per 1K views: \(nums). Fewer people kept or passed this one on."
-                            : signals.isHigh(gm) ? "Saves + shares per 1K views: \(nums). People wanted to keep or pass this one on."
-                            : "Saves + shares per 1K views: \(nums), close to your usual.") + " That's a stand-in for credibility, not proof of it.")
+                out.append(RecapNote(
+                    observation: low ? "Saves + shares per 1K views: \(nums). Fewer people kept or passed this one on."
+                        : high ? "Saves + shares per 1K views: \(nums). People wanted to keep or pass this one on."
+                        : "Saves + shares per 1K views: \(nums), close to your usual.",
+                    suggestion: "That's a stand-in for credibility, not proof of it.", term: .savesSharesPerK))
             default:
-                out.append("\(gm.title): \(nums).")
+                out.append(RecapNote(observation: "\(gm.title): \(nums).", term: MetricTerm.forCompare(gm)))
             }
         }
 
         if let c = signals[.completionRate], c.hasBaseline, let base = c.baseline {
             let nums = "\(Fmt.percent(c.current)) vs your usual \(Fmt.percent(base))"
             if signals.isLow(.completionRate) {
-                out.append("Fewer people watched to the end (\(nums)). This may suggest the opening promise or the pacing didn't hold attention as well this time.")
+                out.append(RecapNote(observation: "Fewer people watched to the end (\(nums)).",
+                                     suggestion: "The opening promise or the pacing may not have held attention as well. A tighter first few seconds is one thing to test.",
+                                     term: .completion))
             } else if signals.isHigh(.completionRate) {
-                out.append("More people watched to the end (\(nums)). Whatever kept them there may be worth repeating.")
+                out.append(RecapNote(observation: "More people watched to the end (\(nums)).",
+                                     suggestion: "Whatever kept them there may be worth repeating.", term: .completion))
             } else {
-                out.append("Completion was close to your usual (\(nums)).")
+                out.append(RecapNote(observation: "Completion was close to your usual (\(nums)).", term: .completion))
             }
         }
 
         if let share = signals.watchShare, let avg = signals[.averageWatch]?.current {
-            var s = "On average people watched \(Fmt.seconds(avg)) of \(signals.durationSeconds)s, about \(Fmt.percent(share))."
-            if share < 0.35, signals.durationSeconds > 25 { s += " One possible explanation: the idea fits a shorter video." }
-            out.append(s)
+            out.append(RecapNote(
+                observation: "On average people watched \(Fmt.seconds(avg)) of \(signals.durationSeconds)s, about \(Fmt.percent(share)).",
+                suggestion: share < 0.35 && signals.durationSeconds > 25 ? "One possible explanation: the idea fits a shorter video." : nil,
+                term: .watchShare))
         }
 
         if signals.isLow(.commentsPerView, threshold: 0.7), let c = signals[.commentsPerView], let base = c.baseline {
-            out.append("Comments per 1K views were \(Fmt.rate(c.current)) vs your usual \(Fmt.rate(base)). Fewer people jumped into the conversation.")
+            out.append(RecapNote(observation: "Comments per 1K views were \(Fmt.rate(c.current)) vs your usual \(Fmt.rate(base)). Fewer people jumped into the conversation.",
+                                 suggestion: "An easy-to-answer question is a small test.", term: .commentsPerK))
         }
 
         if signals.onlyViews {
-            out.append("Only views were entered, so this recap can compare reach but can't tell how people watched. Add watch time or completion if you have them.")
+            out.append(RecapNote(observation: "Only views were entered, so this recap can compare reach but can't tell how people watched.",
+                                 suggestion: "Add watch time or completion if you have them."))
         } else if out.isEmpty {
-            out.append("There isn't enough earlier data on these metrics to compare yet. Each post you add sharpens the picture.")
+            out.append(RecapNote(observation: "There isn't enough earlier data on these metrics to compare yet.",
+                                 suggestion: "Each post you add sharpens the picture."))
         }
         return Array(out.prefix(3))
     }

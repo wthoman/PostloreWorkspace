@@ -50,11 +50,27 @@ enum DebugScreens {
             if let id = m.data.postsByDate.first?.id { m.homePath = [id] }
             return m
         case "posts":
-            let m = AppModel.preview(.fullJourney); m.tab = .posts; return m
+            let m = AppModel.preview(.fullJourney); m.tab = .insights; m.insightsSegment = .posts; return m
+        case "insights":
+            let m = AppModel.preview(.fullJourney); m.tab = .insights; return m
+        case "fuel":
+            let m = AppModel.preview(.fullJourney); m.sheet = .fuel; return m
+        case "label":
+            let m = AppModel.preview(.fullJourney); m.sheet = .labelPosts; return m
+        case "edit":
+            let m = AppModel.preview(.fullJourney)
+            if let id = m.data.postsByDate.last?.id { m.sheet = .editPost(id) }
+            return m
         case "journey":
             let m = AppModel.preview(.fullJourney); m.tab = .journey; return m
         case "you":
             let m = AppModel.preview(.fullJourney); m.tab = .you; return m
+        case "profile", "goals", "content", "schedule", "notifications", "sources", "privacy", "glossary", "method":
+            let m = AppModel.preview(.fullJourney); m.tab = .you
+            let routes: [String: YouRoute] = ["profile": .profile, "goals": .goals, "content": .content, "schedule": .schedule,
+                                              "notifications": .notifications, "sources": .sources, "privacy": .privacy, "glossary": .glossary, "method": .method]
+            if let r = routes[name] { m.youPath = [r] }
+            return m
         case "settings":
             let m = AppModel.preview(.fullJourney); m.sheet = .settings; return m
         case "add":

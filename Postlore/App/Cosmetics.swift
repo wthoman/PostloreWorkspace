@@ -310,3 +310,38 @@ enum AvatarWardrobe {
         return result
     }
 }
+
+// MARK: - Unlock list (same gates the avatar editor and `validated` use)
+
+struct WardrobeUnlock: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let kind: String
+    let fuel: Int
+}
+
+extension AvatarWardrobe {
+    /// Every item that needs Fuel, read from the gates the editor enforces.
+    static func unlockables() -> [WardrobeUnlock] {
+        var out: [WardrobeUnlock] = []
+        for a in AvatarAccessory.allCases where a.unlockFuel > 0 {
+            out.append(WardrobeUnlock(id: "acc-\(a.rawValue)", name: a.title, kind: "Gear", fuel: a.unlockFuel))
+        }
+        for c in AvatarClothing.allCases {
+            if let need = item(clothingIDFor(c))?.requiredFuel, need > 0 {
+                out.append(WardrobeUnlock(id: "cl-\(c.rawValue)", name: c.title, kind: "Outfit", fuel: need))
+            }
+        }
+        for m in AvatarMouthStyle.allCases {
+            if let need = item(mouthIDFor(m))?.requiredFuel, need > 0 {
+                out.append(WardrobeUnlock(id: "mo-\(m.rawValue)", name: m.title, kind: "Mouth", fuel: need))
+            }
+        }
+        for e in AvatarEyeStyle.allCases {
+            if let need = item(eyesIDFor(e))?.requiredFuel, need > 0 {
+                out.append(WardrobeUnlock(id: "ey-\(e.rawValue)", name: e.title, kind: "Eyes", fuel: need))
+            }
+        }
+        return out.sorted { $0.fuel < $1.fuel }
+    }
+}

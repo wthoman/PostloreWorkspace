@@ -2,8 +2,25 @@ import SwiftUI
 import Observation
 import Foundation
 
-enum AppTab: Hashable {
-    case home, posts, journey, you
+enum AppTab: String, Hashable, CaseIterable, Identifiable {
+    case home, insights, journey, you
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .home: "Home"
+        case .insights: "Insights"
+        case .journey: "Journey"
+        case .you: "You"
+        }
+    }
+}
+
+enum InsightsSegment: String, Hashable { case overview, posts }
+
+/// Focused pages inside the You hub.
+enum YouRoute: Hashable {
+    case profile, goals, content, schedule, avatar, notifications, sources, privacy, help, method, glossary
 }
 
 enum AppSheet: Identifiable, Equatable {
@@ -12,6 +29,8 @@ enum AppSheet: Identifiable, Equatable {
     case settings
     case avatar
     case quest(UUID)
+    case fuel
+    case labelPosts
 
     var id: String {
         switch self {
@@ -20,6 +39,8 @@ enum AppSheet: Identifiable, Equatable {
         case .settings: "settings"
         case .avatar: "avatar"
         case .quest(let id): "quest-\(id)"
+        case .fuel: "fuel"
+        case .labelPosts: "label-posts"
         }
     }
 }
@@ -37,6 +58,11 @@ final class AppModel {
     var homePath: [UUID] = []
     var postsPath: [UUID] = []
     var journeyPath: [UUID] = []
+    var youPath: [YouRoute] = []
+    var insightsSegment: InsightsSegment = .overview
+    var insightFilters = InsightFilters()
+    /// True while a finger is on a chart or slider, so page swipes don't steal the gesture.
+    var pagingLocked = false
     var sheet: AppSheet?
     var fuelReward: [FuelEvent] = []
     var errorMessage: String?
@@ -95,6 +121,12 @@ final class AppModel {
         personal.profile.avatar = AvatarWardrobe.validated(personal.profile.avatar, fuel: personal.totalFuel)
         demo.profile.avatar = AvatarWardrobe.validated(demo.profile.avatar, fuel: demo.totalFuel)
         errorMessage = loadError
+        if store != nil {
+            // Remove covers or photos left behind by an add flow that was closed before saving.
+            var keep = Set((personal.posts + demo.posts).compactMap(\.coverFileName))
+            if let img = personal.profile.imageFileName { keep.insert(img) }
+            ImageStore.prune(keeping: keep)
+        }
     }
 
     static func live() -> AppModel {
@@ -130,6 +162,25 @@ final class AppModel {
     }
 
     func recap(for id: UUID) -> RecapPresentation? { RecapBuilder.build(postID: id, data: data, config: config) }
+
+    func insights(_ filters: InsightFilters) -> InsightsReport {
+        InsightsEngine.build(data: data, filters: filters, now: now, config: config)
+    }
+
+    /// The navigation path for the current page is empty, so horizontal swipes can change pages.
+    var isAtPageRoot: Bool {
+        switch tab {
+        case .home: homePath.isEmpty
+        case .insights: postsPath.isEmpty
+        case .journey: journeyPath.isEmpty
+        case .you: youPath.isEmpty
+        }
+    }
+
+    /// Finds a post by its TikTok video ID, including older posts whose link was saved before IDs were stored.
+    func post(videoID: String) -> Post? {
+        data.posts.first { $0.resolvedVideoID == videoID }
+    }
 
     // MARK: Mutation
 
@@ -213,8 +264,49 @@ final class AppModel {
         if let p = data.post(id) { scheduleRecapReminder(for: p) }
     }
 
+    func updateDetails(_ id: UUID, details: PostDetails) {
+        let oldCover = data.post(id)?.coverFileName
+        mutate { engine, d in engine.updateDetails(id, with: details, data: &d) }
+        if let oldCover, oldCover != details.coverFileName { ImageStore.delete(oldCover) }
+    }
+
+    /// Newer lifetime totals for the same video. Adds a reading; never a second post, never Fuel.
+    @discardableResult
+    func addReading(_ id: UUID, metrics: PostMetrics, importedScreenshot: Bool = false) -> Bool {
+        var changed = false
+        mutate { engine, d in changed = engine.addReading(id, metrics: metrics, source: isDemo ? .sample : (importedScreenshot ? .screenshot : .manual), data: &d) }
+        if let p = data.post(id) { scheduleRecapReminder(for: p) }
+        return changed
+    }
+
+    @discardableResult
+    func correctReading(_ id: UUID, snapshotID: UUID, metrics: PostMetrics) -> Bool {
+        var changed = false
+        mutate { engine, d in changed = engine.correctReading(id, snapshotID: snapshotID, metrics: metrics, data: &d) }
+        return changed
+    }
+
+    func setFormat(_ format: ContentFormat?, for id: UUID) {
+        guard let p = data.post(id) else { return }
+        var details = PostDetails(p)
+        details.format = format
+        mutate { engine, d in engine.updateDetails(id, with: details, data: &d) }
+    }
+
+    /// Creator identity lives on the personal profile, so it stays the same in demo mode.
+    func updateIdentity(_ change: (inout CreatorProfile) -> Void) {
+        let oldImage = personal.profile.imageFileName
+        change(&personal.profile)
+        personal.profile.displayName = personal.profile.creatorName.trimmingCharacters(in: .whitespacesAndNewlines)
+        personal.profile.tiktokHandle = CreatorProfile.cleanHandle(personal.profile.accountHandle)
+        if let oldImage, oldImage != personal.profile.imageFileName { ImageStore.delete(oldImage) }
+        persistPersonal()
+    }
+
     func deletePost(_ id: UUID) {
+        let cover = data.post(id)?.coverFileName
         mutate { engine, d in engine.deletePost(id, data: &d) }
+        ImageStore.delete(cover)
         notifications?.cancelRecapReminder(for: id)
         homePath.removeAll { $0 == id }
         postsPath.removeAll { $0 == id }
@@ -288,6 +380,7 @@ final class AppModel {
     func deletePersonalData() {
         var kept = personal.profile
         kept.avatar = AvatarWardrobe.validated(kept.avatar, fuel: 0)
+        for p in personal.posts { ImageStore.delete(p.coverFileName) }
         personal = PostloreData(profile: kept)
         notifications?.cancelAllRecapReminders()
         do { try store?.save(personal, name: "personal.json") } catch { errorMessage = error.localizedDescription }
@@ -335,7 +428,8 @@ final class AppModel {
         if mode != settings.mode { setMode(mode) }
         guard data.post(id) != nil else { return }
         sheet = nil
-        tab = .posts
+        tab = .insights
+        insightsSegment = .posts
         postsPath = [id]
     }
 

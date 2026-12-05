@@ -277,8 +277,26 @@ struct CreatorProfile: Codable, Equatable {
     var avatar = AvatarConfiguration()
     var notifications = NotificationPreferences()
 
+    // Added in the profile refresh. Optional so older saved profiles still decode.
+    var bio: String? = nil
+    var brandName: String? = nil
+    var audience: String? = nil
+    /// File name of an optional creator image in the app's image store.
+    var imageFileName: String? = nil
+    /// Creator-defined topic labels offered when tagging posts. Used for performance by topic.
+    var topics: [String]? = nil
+
     var nicheLabel: String {
         niche == .other && !customNiche.trimmingCharacters(in: .whitespaces).isEmpty ? customNiche : niche.title
+    }
+
+    var topicList: [String] { topics ?? [] }
+
+    /// Public profile link derived from the handle. Nothing is fetched from it.
+    var profileURL: URL? {
+        let h = accountHandle
+        guard !h.isEmpty, h.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." }) else { return nil }
+        return URL(string: "https://www.tiktok.com/@\(h)")
     }
 }
 
@@ -317,9 +335,24 @@ struct PostMetrics: Codable, Equatable {
 
 struct MetricSnapshot: Codable, Identifiable, Equatable {
     var id = UUID()
+    /// When the numbers were read. A correction keeps this time and sets `correctedAt`.
     var recordedAt: Date
     var metrics: PostMetrics
     var source: DataSource
+    /// Set when the creator fixed a typo in this reading instead of adding a new one.
+    var correctedAt: Date? = nil
+}
+
+/// Where a post's cover image came from. Shown so sample or placeholder art is never mistaken for the real video.
+enum CoverSource: String, Codable {
+    case tiktokPreview, uploaded
+
+    var label: String {
+        switch self {
+        case .tiktokPreview: "Cover from TikTok's public preview"
+        case .uploaded: "Cover you added"
+        }
+    }
 }
 
 struct Post: Codable, Identifiable, Equatable {
@@ -334,6 +367,18 @@ struct Post: Codable, Identifiable, Equatable {
     /// Used to stop the same video from earning Fuel twice (e.g. delete and re-add).
     var fingerprint: String
     var recap: RecapRecord?
+    // Added in the post-flow refresh. Optional so older saved posts still decode.
+    /// Normalized TikTok video ID parsed from the link.
+    var videoID: String? = nil
+    /// Creator's own label. Enables performance by format.
+    var format: ContentFormat? = nil
+    var topic: String? = nil
+    var coverFileName: String? = nil
+    var coverSource: CoverSource? = nil
+
+    /// The stored link's video ID, including older posts saved before `videoID` existed.
+    var resolvedVideoID: String? { videoID ?? url.flatMap { TikTokLink.parse($0)?.videoID } }
+    var needsLink: Bool { source != .sample && (url ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
 
     var latestSnapshot: MetricSnapshot? { snapshots.max { $0.recordedAt < $1.recordedAt } }
     var latestMetrics: PostMetrics? { latestSnapshot?.metrics }
@@ -341,10 +386,13 @@ struct Post: Codable, Identifiable, Equatable {
     /// True when numbers were added after the stored recap was computed.
     var recapIsOutdated: Bool {
         guard let recap, let latest = latestSnapshot else { return false }
-        return recap.snapshotID != latest.id
+        if recap.snapshotID != latest.id { return true }
+        if let fixed = latest.correctedAt, fixed > recap.computedAt { return true }
+        return false
     }
 
     static func fingerprint(title: String, publishedAt: Date, url: String?) -> String {
+        if let url, let id = TikTokLink.parse(url)?.videoID { return "tt:" + id }
         if let url, let normalized = URLNormalizer.normalize(url) { return "url:" + normalized }
         let minute = Int(publishedAt.timeIntervalSince1970 / 60)
         let cleanTitle = title.lowercased().filter { $0.isLetter || $0.isNumber }
@@ -497,6 +545,8 @@ struct RecapRecord: Codable, Equatable {
     var questID: UUID?
     var revision: Int = 1
     var previousOutcome: RecapOutcome?
+    /// The goal in effect when this recap was made, so changing goals later doesn't rewrite history.
+    var goal: CreatorGoal? = nil
 }
 
 // MARK: - Quests

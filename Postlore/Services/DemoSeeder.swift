@@ -16,24 +16,32 @@ enum DemoSeeder {
         let duration: Int
         var acceptQuest = false
         var triedQuest: Bool? = nil
+        var format: ContentFormat? = nil
+        var topic: String? = nil
     }
 
     /// Full journey: learning period → Orbit, Galaxy, Supernova → an Eclipse with an accepted quest →
     /// a comeback that tried it → a recent Eclipse whose quest is waiting for the creator.
     static let fullJourney: [Spec] = [
-        Spec(title: "Thrift haul: $40 challenge", daysAgo: 30.5, views: 18_400, factor: 1.00, completion: 0.41, duration: 32),
-        Spec(title: "Closet before & after", daysAgo: 28.0, views: 15_200, factor: 0.90, completion: 0.39, duration: 28),
-        Spec(title: "Styling one blazer 3 ways", daysAgo: 25.5, views: 21_900, factor: 1.10, completion: 0.44, duration: 30),
-        Spec(title: "Mirror moment", daysAgo: 23.0, views: 19_600, factor: 1.00, completion: 0.40, duration: 25),
-        Spec(title: "Packing for a weekend", daysAgo: 20.5, views: 16_800, factor: 0.95, completion: 0.42, duration: 34),
-        Spec(title: "Rainy day thrift run", daysAgo: 18.0, views: 20_300, factor: 1.05, completion: 0.43, duration: 29),
-        Spec(title: "Corset top from a $3 shirt", daysAgo: 15.5, views: 38_700, factor: 1.60, completion: 0.48, duration: 31),
-        Spec(title: "Wedding guest dress flip", daysAgo: 13.0, views: 142_600, factor: 2.60, completion: 0.55, duration: 27),
-        Spec(title: "Rating your outfit ideas", daysAgo: 10.5, views: 24_100, factor: 1.10, completion: 0.42, duration: 30),
-        Spec(title: "Closet clean-out (no talking)", daysAgo: 8.0, views: 12_900, factor: 0.50, completion: 0.27, duration: 41, acceptQuest: true),
-        Spec(title: "The $5 jacket fix", daysAgo: 5.5, views: 17_500, factor: 0.95, completion: 0.38, duration: 30, triedQuest: true),
-        Spec(title: "Sunday reset outfits", daysAgo: 3.3, views: 21_200, factor: 1.15, completion: 0.41, duration: 28),
-        Spec(title: "Haul nobody asked for", daysAgo: 1.25, views: 11_800, factor: 0.55, completion: 0.29, duration: 38),
+        // Earlier history so period comparisons have something to compare with.
+        Spec(title: "First thrift haul ever", daysAgo: 58.0, views: 9_800, factor: 0.95, completion: 0.37, duration: 33, format: .talkingToCamera, topic: "Thrift hauls"),
+        Spec(title: "Three ways to cuff jeans", daysAgo: 53.5, views: 12_400, factor: 1.05, completion: 0.40, duration: 27, format: .tutorial, topic: "Styling"),
+        Spec(title: "Story time: the $1 coat", daysAgo: 48.0, views: 11_100, factor: 1.00, completion: 0.42, duration: 36, format: .storytelling, topic: "Thrift hauls"),
+        Spec(title: "Closet tour, part one", daysAgo: 42.5, views: 10_300, factor: 0.90, completion: 0.35, duration: 40, format: .voiceover, topic: "Closet"),
+        Spec(title: "Belt hack in 20 seconds", daysAgo: 36.0, views: 13_600, factor: 1.00, completion: 0.44, duration: 22, format: .tutorial, topic: "Styling"),
+        Spec(title: "Thrift haul: $40 challenge", daysAgo: 30.5, views: 18_400, factor: 1.00, completion: 0.41, duration: 32, format: .talkingToCamera, topic: "Thrift hauls"),
+        Spec(title: "Closet before & after", daysAgo: 28.0, views: 15_200, factor: 0.90, completion: 0.39, duration: 28, format: .voiceover, topic: "Closet"),
+        Spec(title: "Styling one blazer 3 ways", daysAgo: 25.5, views: 21_900, factor: 1.10, completion: 0.44, duration: 30, format: .tutorial, topic: "Styling"),
+        Spec(title: "Mirror moment", daysAgo: 23.0, views: 19_600, factor: 1.00, completion: 0.40, duration: 25, format: .talkingToCamera),
+        Spec(title: "Packing for a weekend", daysAgo: 20.5, views: 16_800, factor: 0.95, completion: 0.42, duration: 34, format: .voiceover, topic: "Styling"),
+        Spec(title: "Rainy day thrift run", daysAgo: 18.0, views: 20_300, factor: 1.05, completion: 0.43, duration: 29, format: .storytelling, topic: "Thrift hauls"),
+        Spec(title: "Corset top from a $3 shirt", daysAgo: 15.5, views: 38_700, factor: 1.60, completion: 0.48, duration: 31, format: .tutorial, topic: "Thrift flips"),
+        Spec(title: "Wedding guest dress flip", daysAgo: 13.0, views: 142_600, factor: 2.60, completion: 0.55, duration: 27, format: .tutorial, topic: "Thrift flips"),
+        Spec(title: "Rating your outfit ideas", daysAgo: 10.5, views: 24_100, factor: 1.10, completion: 0.42, duration: 30, format: .talkingToCamera, topic: "Styling"),
+        Spec(title: "Closet clean-out (no talking)", daysAgo: 8.0, views: 12_900, factor: 0.50, completion: 0.27, duration: 41, acceptQuest: true, format: .voiceover, topic: "Closet"),
+        Spec(title: "The $5 jacket fix", daysAgo: 5.5, views: 17_500, factor: 0.95, completion: 0.38, duration: 30, triedQuest: true, format: .tutorial, topic: "Thrift flips"),
+        Spec(title: "Sunday reset outfits", daysAgo: 3.3, views: 21_200, factor: 1.15, completion: 0.41, duration: 28, format: .storytelling, topic: "Styling"),
+        Spec(title: "Haul nobody asked for", daysAgo: 1.25, views: 11_800, factor: 0.55, completion: 0.29, duration: 38, format: .talkingToCamera, topic: "Thrift hauls"),
     ]
 
     /// A new creator: one recap that's still learning the baseline, one post waiting for its recap.
@@ -77,6 +85,7 @@ enum DemoSeeder {
             followersGained: rate(4.0),
             linkClicks: rate(10.0),
             attributedSales: rate(1.5))
-        return PostInput(title: s.title, publishedAt: published, url: nil, durationSeconds: s.duration, metrics: metrics)
+        return PostInput(title: s.title, publishedAt: published, url: nil, durationSeconds: s.duration, metrics: metrics,
+                         format: s.format, topic: s.topic)
     }
 }
