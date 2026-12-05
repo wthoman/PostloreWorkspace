@@ -43,14 +43,14 @@ enum DebugScreens {
             return AppModel.preview(.newCreator)
         case "pending":
             let m = AppModel.preview(.newCreator)
-            if let id = m.data.postsByDate.last?.id { m.homePath = [id] }
+            if let id = m.data.postsByDate.last?.id { m.homePath = [.post(id)] }
             return m
         case "learning":
             let m = AppModel.preview(.newCreator)
-            if let id = m.data.postsByDate.first?.id { m.homePath = [id] }
+            if let id = m.data.postsByDate.first?.id { m.homePath = [.post(id)] }
             return m
         case "posts":
-            let m = AppModel.preview(.fullJourney); m.tab = .insights; m.insightsSegment = .posts; return m
+            let m = AppModel.preview(.fullJourney); m.tab = .insights; m.postsPath = [.allPosts]; return m
         case "insights":
             let m = AppModel.preview(.fullJourney); m.tab = .insights; return m
         case "fuel":
@@ -59,7 +59,7 @@ enum DebugScreens {
             let m = AppModel.preview(.fullJourney); m.sheet = .labelPosts; return m
         case "edit":
             let m = AppModel.preview(.fullJourney)
-            if let id = m.data.postsByDate.last?.id { m.sheet = .editPost(id) }
+            if let id = m.data.postsByDate.last?.id { m.sheet = .editPost(id, .reading) }
             return m
         case "journey":
             let m = AppModel.preview(.fullJourney); m.tab = .journey; return m
@@ -94,7 +94,7 @@ enum DebugScreens {
         default:
             let m = AppModel.preview(.fullJourney)
             if let state = LoreState(rawValue: name), let id = m.data.postsByDate.last(where: { $0.recap?.outcome.loreState == state })?.id {
-                m.homePath = [id]
+                m.homePath = [.post(id)]
             }
             return m
         }

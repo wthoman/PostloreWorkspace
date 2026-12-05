@@ -254,7 +254,7 @@ struct JourneyView: View {
                    let post = model.data.post(a.postID) {
 
                     Button {
-                        model.journeyPath.append(post.id)
+                        model.journeyPath.append(.post(post.id))
                     } label: {
                         HStack(spacing: 12) {
                             IconSquare(
@@ -347,7 +347,7 @@ struct JourneyView: View {
                     HStack(spacing: 10) {
                         ForEach(posts) { p in
                             Button {
-                                model.journeyPath.append(p.id)
+                                model.journeyPath.append(.post(p.id))
                             } label: {
                                 VStack(spacing: 6) {
                                     PostThumb(

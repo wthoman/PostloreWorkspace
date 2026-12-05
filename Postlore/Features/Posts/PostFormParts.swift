@@ -332,23 +332,38 @@ final class CoverLoader {
     func load(_ link: TikTokLink) async {
         guard let id = link.videoID, let canonical = link.canonicalURL else { return }
         state = .loading
+        var failure: Error?
         do {
-            let p = try await TikTokPreviewService.fetch(videoID: id, canonicalURL: canonical)
-            preview = p
-            if let thumb = p.thumbnailURL {
-                let img = try await TikTokPreviewService.downloadImage(thumb)
-                image = img
-                source = .tiktokPreview
-                fileName = try? ImageStore.save(img)
-                state = .ready
-            } else if image == nil {
-                state = .noCover
-            } else {
-                state = .ready
-            }
+            preview = try await TikTokPreviewService.fetch(videoID: id, canonicalURL: canonical)
         } catch {
-            state = image == nil ? .failed(error.localizedDescription) : .ready
+            failure = error
         }
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-PLGrabOnly") { preview?.thumbnailURL = nil }
+        #endif
+        if (failure as? TikTokPreviewError) == .offline {
+            state = image == nil ? .failed(TikTokPreviewError.offline.localizedDescription) : .ready
+            return
+        }
+        if let thumb = preview?.thumbnailURL, let img = try? await TikTokPreviewService.downloadImage(thumb) {
+            adoptFound(img, source: .tiktokPreview)
+            return
+        }
+        // No cover in the page data: open the player and grab its poster or first frame.
+        if let img = await TikTokFrameGrabber.grab(videoID: id) {
+            adoptFound(img, source: .tiktokSnapshot)
+            return
+        }
+        if image != nil { state = .ready }
+        else if let failure { state = .failed(failure.localizedDescription) }
+        else { state = .noCover }
+    }
+
+    private func adoptFound(_ img: UIImage, source src: CoverSource) {
+        image = img
+        source = src
+        fileName = try? ImageStore.save(img)
+        state = .ready
     }
 
     func setManual(_ img: UIImage) {
@@ -407,8 +422,9 @@ struct CoverPicker: View {
                 Text("Cover").font(.label(.subheadline))
                 Text(message).font(.copy(.footnote)).foregroundStyle(PL.inkSoft).fixedSize(horizontal: false, vertical: true)
                 FlowLayout(spacing: 8) {
+                    let pickTitle = loader.image == nil ? "Choose image" : "Replace"
                     PhotosPicker(selection: $picked, matching: .images) {
-                        Text(loader.image == nil ? "Choose image" : "Replace").font(.label(.footnote))
+                        Text(pickTitle).font(.label(.footnote))
                             .padding(.horizontal, 12).frame(minHeight: 34)
                             .background(Capsule().fill(PL.lime)).overlay(Capsule().strokeBorder(PL.limeLip, lineWidth: 2))
                     }
@@ -438,9 +454,9 @@ struct CoverPicker: View {
     private var message: String {
         switch loader.state {
         case .idle: link == nil ? "Add a link to look for the video's cover, or choose one from your photos." : "Looking for the cover…"
-        case .loading: "Asking TikTok for the cover…"
+        case .loading: "Getting the cover from TikTok…"
         case .ready: loader.source?.label ?? "Cover ready."
-        case .noCover: "TikTok's public preview didn't include a cover for this video. Choose a screenshot or frame from your photos, or keep the placeholder."
+        case .noCover: "TikTok didn't share a cover for this video, and its player didn't load. Try again, or choose a screenshot from your photos."
         case .failed(let m): m + " You can keep going with the placeholder."
         }
     }

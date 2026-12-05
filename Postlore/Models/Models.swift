@@ -345,14 +345,18 @@ struct MetricSnapshot: Codable, Identifiable, Equatable {
 
 /// Where a post's cover image came from. Shown so sample or placeholder art is never mistaken for the real video.
 enum CoverSource: String, Codable {
-    case tiktokPreview, uploaded
+    case tiktokPreview, tiktokSnapshot, uploaded
 
     var label: String {
         switch self {
-        case .tiktokPreview: "Cover from TikTok's public preview"
+        case .tiktokPreview: "Cover from the TikTok video"
+        case .tiktokSnapshot: "From TikTok's video player. Choose your own if you prefer."
         case .uploaded: "Cover you added"
         }
     }
+
+    /// Found automatically from the link, so it can be refreshed.
+    var isFromTikTok: Bool { self != .uploaded }
 }
 
 struct Post: Codable, Identifiable, Equatable {

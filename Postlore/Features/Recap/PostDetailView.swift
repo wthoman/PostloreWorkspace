@@ -14,8 +14,21 @@ struct PostDetailView: View {
                 BackPill { dismiss() }
                 Spacer()
                 if model.data.post(postID) != nil {
-                    Button("Update") { model.sheet = .editPost(postID) }
-                        .buttonStyle(ChunkyButtonStyle(tone: .white, fullWidth: false, compact: true))
+                    Menu {
+                        ForEach([PostEditMode.reading, .correction, .details], id: \.self) { mode in
+                            Button { model.sheet = .editPost(postID, mode) } label: { Label(mode.title, systemImage: mode.symbol) }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text("Update")
+                            Image(systemName: "chevron.down").font(.system(size: 12, weight: .heavy))
+                        }
+                        .font(.label(.subheadline)).foregroundStyle(PL.ink)
+                        .padding(.horizontal, 14).frame(minHeight: 40)
+                        .background(Capsule().fill(Color.white))
+                        .overlay(Capsule().strokeBorder(PL.whiteLip, lineWidth: 2))
+                    }
+                    .accessibilityLabel("Update this post")
                     Button("Delete") { confirmDelete = true }
                         .buttonStyle(ChunkyButtonStyle(tone: .white, fullWidth: false, compact: true))
                 }
@@ -88,14 +101,14 @@ struct PendingRecapView: View {
                     earlyRead(post, snap)
                 }
                 if post.needsLink {
-                    Button { model.sheet = .editPost(post.id) } label: {
+                    Button { model.sheet = .editPost(post.id, .details) } label: {
                         Label("Add this post's TikTok link", systemImage: "link.badge.plus").font(.label(.subheadline)).foregroundStyle(PL.violet)
                             .frame(minHeight: 40)
                     }
                     .buttonStyle(.plain)
                 }
                 SnapshotHistoryView(post: post)
-                Button("Update numbers") { model.sheet = .editPost(post.id) }.buttonStyle(model.isDemo ? .plQuiet : .plLime)
+                Button("Add newer numbers") { model.sheet = .editPost(post.id, .reading) }.buttonStyle(model.isDemo ? .plQuiet : .plLime)
                 if model.isDemo {
                     Button("Skip ahead a day") { withAnimation { model.skipAheadOneDay() } }.buttonStyle(.plLime)
                     Text("Demo only. Moves the sample clock forward so you can read the recap now.")
@@ -737,8 +750,12 @@ private struct SnapshotHistoryView: View {
                 }
             }
             HStack(spacing: 10) {
-                Button("Add newer numbers") { model.sheet = .editPost(post.id) }
+                Button("Add newer numbers") { model.sheet = .editPost(post.id, .reading) }
                     .buttonStyle(ChunkyButtonStyle(tone: .white, compact: true))
+                if !snaps.isEmpty {
+                    Button("Fix a reading") { model.sheet = .editPost(post.id, .correction) }
+                        .buttonStyle(ChunkyButtonStyle(tone: .white, compact: true))
+                }
             }
             Text(snaps.count > 1 ? "Each reading keeps its date, so you can see how the post kept growing."
                  : "Add newer numbers in a few days to see how this post keeps growing.")

@@ -1,18 +1,21 @@
 import SwiftUI
 
-/// Updating an existing post. Three distinct actions so history stays honest:
-/// - New reading: newer lifetime totals, saved with today's date. Earlier readings are kept.
+/// Changing a saved post. Each action opens as its own screen, so history stays honest:
+/// - Add newer numbers: newer lifetime totals, saved with today's date. Earlier readings are kept.
 /// - Fix a reading: corrects a typo in place and marks it as corrected.
-/// - Details: link, cover, title, date, length, format, topic. Numbers untouched.
+/// - Edit details: link, cover, title, date, length, format, topic. Numbers untouched.
 /// None of these creates a post or earns Fuel.
 struct PostEditorView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let editing: UUID?
+    @State private var mode: PostEditMode
 
-    enum Mode: Hashable { case reading, correction, details }
+    init(editing: UUID?, mode: PostEditMode = .reading) {
+        self.editing = editing
+        _mode = State(initialValue: mode)
+    }
 
-    @State private var mode: Mode = .reading
     @State private var fields = MetricFields()
     @State private var correctionID: UUID?
     @State private var checker = LinkChecker()
@@ -36,7 +39,7 @@ struct PostEditorView: View {
             HStack {
                 Button("Cancel") { dismiss() }.buttonStyle(ChunkyButtonStyle(tone: .white, fullWidth: false, compact: true))
                 Spacer()
-                Text("Update post").font(.display(.headline))
+                Text(mode.title).font(.display(.headline))
                 Spacer()
                 Button("Save") { Task { await save() } }.buttonStyle(ChunkyButtonStyle(tone: .lime, fullWidth: false, compact: true))
                     .disabled(checker.state == .checking)
@@ -70,7 +73,6 @@ struct PostEditorView: View {
                             }
                             .buttonStyle(ChunkPress(tone: .sun, radius: 18, lip: 3))
                         }
-                        ChunkySegment(options: [(Mode.reading, "New reading"), (.correction, "Fix a reading"), (.details, "Details")], selection: $mode)
                         if !errors.isEmpty {
                             VStack(alignment: .leading, spacing: 4) { ForEach(errors, id: \.self) { Text($0).font(.label(.footnote)) } }
                                 .padding(12).frame(maxWidth: .infinity, alignment: .leading)
@@ -120,7 +122,7 @@ struct PostEditorView: View {
 
     private func readingMode(_ post: Post) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Enter the totals TikTok shows now. They're saved as a new reading dated \(Fmt.day(model.now, tz: model.profile.schedule.timeZone)), so Postlore can show how the post grew. Earlier readings stay.")
+            Text("Enter the totals TikTok shows now. They're saved as a new reading for \(Fmt.day(model.now, tz: model.profile.schedule.timeZone)); earlier readings stay.")
                 .font(.copy(.subheadline)).foregroundStyle(PL.inkSoft).fixedSize(horizontal: false, vertical: true)
             if let last = post.latestSnapshot {
                 Text("Last reading: \(Fmt.dayTime(last.recordedAt, tz: model.profile.schedule.timeZone)), \(Fmt.count(last.metrics.views)) views")
@@ -135,7 +137,7 @@ struct PostEditorView: View {
     private func correctionMode(_ post: Post) -> some View {
         let readings = post.snapshots.sorted { $0.recordedAt > $1.recordedAt }
         return VStack(alignment: .leading, spacing: 14) {
-            Text("Fix a typo in a reading you already saved. It keeps its original date and is marked as corrected. To record growth, use New reading instead.")
+            Text("Fix a typo in a reading you already saved. It keeps its original date and is marked as corrected. To record growth, use Add newer numbers instead.")
                 .font(.copy(.subheadline)).foregroundStyle(PL.inkSoft).fixedSize(horizontal: false, vertical: true)
             if readings.count > 1 {
                 DataGroup {
@@ -209,7 +211,9 @@ struct PostEditorView: View {
         if let url = p.url, let parsed = TikTokLink.parse(url), parsed.kind == .post { checker.state = .valid(parsed) }
         initialCover = p.coverFileName
         cover.adopt(fileName: p.coverFileName, source: p.coverSource)
-        if p.needsLink && p.source != .sample { mode = .details }
+        if mode == .correction { pickCorrection(p.latestSnapshot?.id, in: p) }
+        // Editing details of a linked post with no cover yet: look for it straight away.
+        if mode == .details, cover.image == nil, case .valid(let link) = checker.state { Task { await cover.load(link) } }
     }
 
     private func pickCorrection(_ id: UUID?, in post: Post) {

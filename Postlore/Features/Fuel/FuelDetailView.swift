@@ -100,8 +100,7 @@ struct FuelDetailView: View {
                     Button("Latest recap") {
                         model.sheet = nil
                         model.tab = .insights
-                        model.insightsSegment = .posts
-                        model.postsPath = [latest.id]
+                        model.postsPath = [.post(latest.id)]
                     }
                     .buttonStyle(ChunkyButtonStyle(tone: .white, compact: true))
                 }
@@ -144,7 +143,7 @@ struct FuelDetailView: View {
         let unlocked = all.filter { $0.fuel <= total }
         let upcoming = all.filter { $0.fuel > total }
         return VStack(alignment: .leading, spacing: 10) {
-            DashHeader(title: "What Fuel unlocks", subtitle: "Gear and outfits for your co-pilot. Unlocks are permanent because Fuel never drains.",
+            DashHeader(title: "What Fuel unlocks", subtitle: "Gear and outfits for your co-pilot. Unlocks are permanent.",
                        trailing: "\(unlocked.count) of \(all.count)")
             DataGroup {
                 if let next = upcoming.first {
@@ -211,9 +210,6 @@ struct FuelDetailView: View {
                     Button(showAll ? "Show less" : "Show all \(events.count)") { withAnimation(.snappy) { showAll.toggle() } }
                         .buttonStyle(ChunkyButtonStyle(tone: .white, fullWidth: false, compact: true))
                 }
-            }
-            if model.isDemo {
-                Text("Demo Fuel is separate. Your own Fuel is kept with your posts.").font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
             }
         }
     }

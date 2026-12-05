@@ -1,16 +1,48 @@
 import SwiftUI
 
 /// Every post matching the current filters, newest first. Pending, missing, and linked states are visible on each row.
+/// Every post, with the same date range and format filters as Insights.
+struct AllPostsPage: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let report = model.insights(model.insightFilters)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 6) {
+                    BackPill { dismiss() }.padding(.bottom, 4)
+                    Text("All posts").font(.display(.largeTitle))
+                }
+                FilterBar(report: report, showsMetric: false)
+                PostsList(report: report)
+            }
+            .foregroundStyle(PL.ink)
+            .padding(.horizontal, Space.margin)
+            .padding(.top, 8)
+            .padding(.bottom, 32)
+        }
+        .scrollIndicators(.hidden)
+        .background(StarCanvas())
+        .toolbar(.hidden, for: .navigationBar)
+    }
+}
+
 struct PostsList: View {
     @Environment(AppModel.self) private var model
     let report: InsightsReport
     @State private var pendingDelete: Post?
 
+    /// Posts in the current date range and format, newest first.
+    static func filtered(_ posts: [Post], filters f: InsightFilters, now: Date) -> [Post] {
+        let start: Date? = f.range.days.map { now.addingTimeInterval(-Double($0) * 86_400) }
+        return posts.sorted { $0.publishedAt > $1.publishedAt }
+            .filter { p in f.format.matches(p) && (start.map { p.publishedAt >= $0 } ?? true) }
+    }
+
     var body: some View {
-        let f = report.filters
-        let start: Date? = f.range.days.map { model.now.addingTimeInterval(-Double($0) * 86_400) }
-        let all = model.data.posts.sorted { $0.publishedAt > $1.publishedAt }
-        let posts = all.filter { p in f.format.matches(p) && (start.map { p.publishedAt >= $0 } ?? true) }
+        let all = model.data.posts
+        let posts = Self.filtered(all, filters: report.filters, now: model.now)
         LazyVStack(alignment: .leading, spacing: 12) {
             if posts.count < all.count {
                 HStack {
@@ -27,10 +59,12 @@ struct PostsList: View {
                 Text("No posts match these filters.").font(.copy(.subheadline)).foregroundStyle(PL.inkSoft).padding(.vertical, 20)
             }
             ForEach(posts) { post in
-                Button { model.postsPath.append(post.id) } label: { PostRow(post: post) }
+                Button { model.postsPath.append(.post(post.id)) } label: { PostRow(post: post) }
                     .buttonStyle(ChunkPress(tone: .white, radius: 24))
                     .contextMenu {
-                        Button { model.sheet = .editPost(post.id) } label: { Label("Update numbers", systemImage: "square.and.pencil") }
+                        ForEach([PostEditMode.reading, .correction, .details], id: \.self) { mode in
+                            Button { model.sheet = .editPost(post.id, mode) } label: { Label(mode.title, systemImage: mode.symbol) }
+                        }
                         Button(role: .destructive) { pendingDelete = post } label: { Label("Delete post", systemImage: "trash") }
                     }
             }

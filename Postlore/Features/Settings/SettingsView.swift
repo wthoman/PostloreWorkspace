@@ -15,6 +15,18 @@ struct ProfileView: View {
                 if asSheet { sheetPath.append(route) } else { model.youPath.append(route) }
             })
             .navigationDestination(for: YouRoute.self) { route in
+                page(route).environment(\.backTitle, parentTitle(of: route))
+            }
+        }
+    }
+
+    private func parentTitle(of route: YouRoute) -> String {
+        let path = asSheet ? sheetPath : model.youPath
+        guard let i = path.lastIndex(of: route), i > 0 else { return "You" }
+        return path[i - 1].title
+    }
+
+    @ViewBuilder private func page(_ route: YouRoute) -> some View {
                 switch route {
                 case .profile: CreatorProfilePage()
                 case .goals: GoalsPage()
@@ -27,8 +39,6 @@ struct ProfileView: View {
                 case .help, .glossary: GlossaryPage()
                 case .method: MethodologyView()
                 }
-            }
-        }
     }
 }
 
@@ -56,41 +66,28 @@ private struct YouHub: View {
 
                 profileCard(p)
 
-                if model.isDemo {
-                    Label("You're viewing the demo journey. Goal, content, and schedule pages edit the demo; your profile is always your own.",
-                          systemImage: "sparkles")
-                        .font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
-                }
-
-                HubGroup(title: "Profile") {
-                    HubRow(symbol: "person.crop.circle", tone: .lavender, title: "Creator profile",
-                           summary: [p.accountHandle.isEmpty ? nil : "@" + p.accountHandle, p.brandName?.nilIfBlank, p.audience?.nilIfBlank.map { "For " + $0 }]
-                            .compactMap { $0 }.joined(separator: " · ").nilIfBlank ?? "Name, handle, bio, audience") { open(.profile) }
-                    HubRow(symbol: "paintpalette.fill", tone: .pink, title: "Avatar and appearance",
-                           summary: unlockSummary, showsDivider: false) { open(.avatar) }
-                }
-
                 HubGroup(title: "Your plan") {
-                    HubRow(symbol: plan.goal.symbol, tone: .lime, title: "Goals",
+                    HubRow(symbol: plan.goal.symbol, tone: .lime, title: YouRoute.goals.title,
                            summary: "\(plan.goal.title) · measured by \(DashMetric.forGoal(plan.goal).chipTitle.lowercased())") { open(.goals) }
-                    HubRow(symbol: "square.grid.2x2.fill", tone: .sky, title: "Content preferences",
+                    HubRow(symbol: "square.grid.2x2.fill", tone: .sky, title: YouRoute.content.title,
                            summary: "\(plan.nicheLabel) · \(plan.format.title)\(plan.topicList.isEmpty ? "" : " · \(plan.topicList.count) topics")") { open(.content) }
-                    HubRow(symbol: "calendar", tone: .sun, title: "Posting schedule", summary: scheduleSummary(plan.schedule), showsDivider: false) { open(.schedule) }
+                    HubRow(symbol: "calendar", tone: .sun, title: YouRoute.schedule.title, summary: scheduleSummary(plan.schedule), showsDivider: false) { open(.schedule) }
                 }
 
                 HubGroup(title: "App") {
-                    HubRow(symbol: "bell.fill", tone: .lavender, title: "Notifications", summary: notificationSummary, showsDivider: false) { open(.notifications) }
+                    HubRow(symbol: "paintpalette.fill", tone: .pink, title: YouRoute.avatar.title, summary: unlockSummary) { open(.avatar) }
+                    HubRow(symbol: "bell.fill", tone: .lavender, title: YouRoute.notifications.title, summary: notificationSummary, showsDivider: false) { open(.notifications) }
                 }
 
                 HubGroup(title: "Your data") {
-                    HubRow(symbol: "externaldrive.fill", tone: .sky, title: "Data and connected sources",
-                           summary: model.isDemo ? "Showing demo data · TikTok not connected" : "\(model.personal.posts.count) posts of yours · TikTok not connected") { open(.sources) }
-                    HubRow(symbol: "lock.fill", tone: .lime, title: "Privacy and data controls", summary: "Stored on this device · delete anytime", showsDivider: false) { open(.privacy) }
+                    HubRow(symbol: "externaldrive.fill", tone: .sky, title: YouRoute.sources.title,
+                           summary: model.isDemo ? "Showing the demo journey" : "Showing \(InsightsEngine.posts(model.personal.posts.count)) of yours") { open(.sources) }
+                    HubRow(symbol: "lock.fill", tone: .lime, title: YouRoute.privacy.title, summary: "Stored on this device · delete anytime", showsDivider: false) { open(.privacy) }
                 }
 
                 HubGroup(title: "Help") {
-                    HubRow(symbol: "book.closed.fill", tone: .sun, title: "Metric definitions", summary: "What each number means and how it's worked out") { open(.glossary) }
-                    HubRow(symbol: "sparkles", tone: .pink, title: "How Postlore reads your numbers", summary: "Baselines, Lore States, quests", showsDivider: false) { open(.method) }
+                    HubRow(symbol: "book.closed.fill", tone: .sun, title: YouRoute.glossary.title, summary: "What each number means and how it's worked out") { open(.glossary) }
+                    HubRow(symbol: "sparkles", tone: .pink, title: YouRoute.method.title, summary: "Baselines, Lore States, quests", showsDivider: false) { open(.method) }
                 }
             }
             .foregroundStyle(PL.ink)
@@ -108,8 +105,9 @@ private struct YouHub: View {
             HStack(spacing: 14) {
                 CreatorImage(profile: p, avatar: model.profile.avatar, size: 64)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(p.creatorName.isEmpty ? "Add your name" : p.creatorName).font(.display(.title3))
-                    Text(p.accountHandle.isEmpty ? "Add your TikTok handle" : "@" + p.accountHandle).font(.copy(.subheadline)).foregroundStyle(PL.inkSoft)
+                    Text("Creator profile").font(.label(.caption)).foregroundStyle(PL.violet).textCase(nil)
+                    Text(p.creatorName.isEmpty ? "Set up your profile" : p.creatorName).font(.display(.title3))
+                    Text(p.accountHandle.isEmpty ? "Name, handle, photo, and bio" : "@" + p.accountHandle).font(.copy(.subheadline)).foregroundStyle(PL.inkSoft)
                     if let bio = p.bio?.nilIfBlank {
                         Text(bio).font(.copy(.footnote)).foregroundStyle(PL.inkSoft).lineLimit(2).multilineTextAlignment(.leading)
                     }
@@ -189,15 +187,16 @@ struct CreatorProfilePage: View {
     @State private var saved = false
 
     var body: some View {
-        DetailPage(title: "Creator profile", subtitle: "Used to personalize Postlore. Only your name is shown on Home. Nothing here connects to TikTok.") {
+        DetailPage(title: YouRoute.profile.title, subtitle: "Only your name appears on Home. Nothing here connects to TikTok.") {
             HStack(spacing: 16) {
                 CreatorImage(profile: draft, avatar: model.profile.avatar, size: 84)
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Creator image").font(.label(.subheadline))
                     Text("Optional. Shown on your profile card.").font(.copy(.caption)).foregroundStyle(PL.inkSoft)
                     HStack(spacing: 8) {
+                        let pickTitle = draft.imageFileName == nil ? "Choose photo" : "Replace"
                         PhotosPicker(selection: $picked, matching: .images) {
-                            Text(draft.imageFileName == nil ? "Choose photo" : "Replace").font(.label(.footnote))
+                            Text(pickTitle).font(.label(.footnote))
                                 .padding(.horizontal, 12).frame(minHeight: 34)
                                 .background(Capsule().fill(PL.lime)).overlay(Capsule().strokeBorder(PL.limeLip, lineWidth: 2))
                         }
@@ -307,7 +306,7 @@ struct GoalsPage: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        DetailPage(title: "Goals", subtitle: "Your goal picks the measure each recap compares with your usual.") {
+        DetailPage(title: YouRoute.goals.title, subtitle: "Your goal picks the number each recap focuses on.") {
             VStack(spacing: 10) {
                 ForEach(Array(CreatorGoal.allCases.enumerated()), id: \.element) { i, goal in
                     ChoiceCard(title: goal.title, subtitle: goal.blurb, symbol: goal.symbol,
@@ -365,7 +364,7 @@ struct ContentPreferencesPage: View {
     @State private var newTopic = ""
 
     var body: some View {
-        DetailPage(title: "Content preferences", subtitle: "What you make. Used to word quest examples and to label posts for Insights.") {
+        DetailPage(title: YouRoute.content.title, subtitle: "Used for quest examples and post labels.") {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Niche").font(.display(.title3))
                 FlowLayout(spacing: 8) {
@@ -431,7 +430,7 @@ struct SchedulePage: View {
 
     var body: some View {
         let s = model.profile.schedule
-        DetailPage(title: "Posting schedule", subtitle: "Your own pace. It sets your weekly target and when posting Fuel caps out. Never a posting restriction.") {
+        DetailPage(title: YouRoute.schedule.title, subtitle: "Sets your weekly target. It never stops you posting.") {
             DataGroup {
                 ChunkyStepper(value: Binding(get: { s.postsPerWeek }, set: { v in model.updateProfile { $0.schedule.postsPerWeek = v } }),
                               range: 1...14, unit: { $0 == 1 ? "post a week" : "posts a week" })
@@ -495,9 +494,9 @@ struct NotificationsPage: View {
 
     var body: some View {
         let n = model.personal.profile.notifications
-        DetailPage(title: "Notifications", subtitle: "Gentle nudges for your own posts. Both start off.") {
+        DetailPage(title: YouRoute.notifications.title) {
             if model.isDemo {
-                Text("Reminders only cover your own posts. Switch to My posts in Data and connected sources to change them.")
+                Text("Reminders only cover your own posts. Switch to My posts in Data sources to change them.")
                     .font(.copy(.subheadline)).foregroundStyle(PL.inkSoft)
             }
             DataGroup {
@@ -547,13 +546,14 @@ struct DataSourcesPage: View {
 
     var body: some View {
         let posts = model.data.posts
-        DetailPage(title: "Data and connected sources", subtitle: "Where Postlore's numbers come from, and which data you're looking at.") {
+        DetailPage(title: YouRoute.sources.title) {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Whose posts").font(.display(.title3))
-                ChunkySegment(options: [(DataMode.personal, "My posts"), (DataMode.demo, "Demo journey")],
-                              selection: Binding(get: { model.mode }, set: { model.setMode($0) }))
-                Text(model.isDemo ? "Made-up sample numbers. Your own posts are kept separately and untouched." : "Your own posts, kept on this device.")
-                    .font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
+                Text("Showing").font(.display(.title3))
+                DataGroup {
+                    modeRow(.personal, "My posts", "\(InsightsEngine.posts(model.personal.posts.count)), kept on this device.")
+                    Hairline()
+                    modeRow(.demo, "Demo journey", "Made-up sample numbers. Your own posts stay untouched.")
+                }
             }
             VStack(alignment: .leading, spacing: 10) {
                 Text("Sources").font(.display(.title3))
@@ -562,8 +562,8 @@ struct DataSourcesPage: View {
                     Hairline()
                     source("text.viewfinder", "Screenshot import", count(posts, .screenshot), "Read on this device from TikTok Studio screenshots, then confirmed by you.")
                     Hairline()
-                    source("link", "Public link previews", "\(posts.filter { $0.coverSource == .tiktokPreview }.count) covers",
-                           "When you paste a TikTok link, Postlore asks TikTok's public oEmbed preview for the video's cover. It can't see private analytics.")
+                    source("link", "TikTok links", "\(posts.filter { $0.coverSource?.isFromTikTok == true }.count) covers",
+                           "When you add a TikTok link, Postlore reads the video's public page for its cover, caption, length, and post date. It can't see private analytics.")
                     if model.isDemo {
                         Hairline()
                         source("sparkles", "Sample data", count(posts, .sample), "The demo journey. Always labeled as sample.")
@@ -592,6 +592,24 @@ struct DataSourcesPage: View {
                 if !model.isDemo { model.setMode(.demo) }
             }
         }
+    }
+
+    private func modeRow(_ mode: DataMode, _ title: String, _ detail: String) -> some View {
+        Button { model.setMode(mode) } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.label(.subheadline))
+                    Text(detail).font(.copy(.footnote)).foregroundStyle(PL.inkSoft).multilineTextAlignment(.leading)
+                }
+                Spacer(minLength: 8)
+                StarCheck(on: model.mode == mode)
+            }
+            .foregroundStyle(PL.ink)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(model.mode == mode ? [.isSelected] : [])
     }
 
     private func count(_ posts: [Post], _ s: DataSource) -> String {
@@ -623,7 +641,7 @@ struct PrivacyPage: View {
     @State private var confirmDelete = false
 
     var body: some View {
-        DetailPage(title: "Privacy and data controls", subtitle: "Postlore has no account and no server. Here's exactly what it stores and sends.") {
+        DetailPage(title: YouRoute.privacy.title, subtitle: "No account, no server. Here's what Postlore stores and sends.") {
             DataGroup {
                 item("iphone", "Stored on this device", "Posts, readings, quests, Fuel, your profile, and cover images. Saved in the app's private storage with file protection.")
                 Hairline()
@@ -666,7 +684,7 @@ struct GlossaryPage: View {
     @State private var shown: MetricTerm?
 
     var body: some View {
-        DetailPage(title: "Metric definitions", subtitle: "Tap any term for how it's calculated and what it can and can't tell you.") {
+        DetailPage(title: YouRoute.glossary.title, subtitle: "Tap a term to see how it's calculated.") {
             ForEach(MetricTerm.Group.allCases, id: \.self) { group in
                 HubGroup(title: group.rawValue) {
                     let terms = MetricTerm.allCases.filter { $0.group == group }
@@ -685,7 +703,7 @@ struct MethodologyView: View {
 
     var body: some View {
         let c = model.config
-        DetailPage(title: "How Postlore reads your numbers") {
+        DetailPage(title: YouRoute.method.title) {
             item("Where numbers come from", "sparkles", .lavender,
                  "You type numbers from TikTok Studio, import and confirm screenshots, or you're viewing the sample journey. A TikTok link identifies the video and lets Postlore look for its public cover; it never unlocks private analytics.")
             item("Your usual", "chart.bar.fill", .lime,

@@ -2,7 +2,7 @@ import SwiftUI
 import Charts
 
 /// The analytics home: takeaways first, the numbers behind them next, details on demand.
-/// "Posts" lives here too, so the same filters apply to the dashboard and the list.
+/// The full post list is its own page, opened from "Your posts", with the same filters.
 struct InsightsView: View {
     @Environment(AppModel.self) private var model
 
@@ -14,21 +14,18 @@ struct InsightsView: View {
             VStack(alignment: .leading, spacing: 18) {
                 AppHeader()
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(model.insightsSegment == .overview ? "Insights" : "Posts").font(.display(.largeTitle))
-                    Text(model.isDemo ? "Sample history. Your own posts are kept separately." : "Your posts compared with your own history, never other creators.")
+                    Text("Insights").font(.display(.largeTitle))
+                    Text("Your posts compared with your own history, never other creators.")
                         .font(.copy(.subheadline)).foregroundStyle(PL.inkSoft)
                 }
-                ChunkySegment(options: [(InsightsSegment.overview, "Overview"), (.posts, "Posts")], selection: $model.insightsSegment)
-                FilterBar(report: report, showsMetric: model.insightsSegment == .overview)
+                FilterBar(report: report)
 
                 if model.data.posts.isEmpty {
                     EmptyStateView(title: "Nothing to analyze yet",
                                    message: "Add a post you've published. Views is all Postlore needs to start; every extra number unlocks more.",
                                    actionTitle: "Add a post") { model.sheet = .addPost }
-                } else if model.insightsSegment == .overview {
-                    InsightsOverview(report: report)
                 } else {
-                    PostsList(report: report)
+                    InsightsOverview(report: report)
                 }
             }
             .foregroundStyle(PL.ink)
@@ -78,8 +75,10 @@ struct FilterBar: View {
                 }
                 .accessibilityLabel("Metric")
             }
-            Text(summary).font(.label(.caption)).foregroundStyle(PL.inkSoft)
-                .accessibilityLabel("Showing \(summary)")
+            if showsMetric {
+                Text(summary).font(.label(.caption)).foregroundStyle(PL.inkSoft)
+                    .accessibilityLabel("Showing \(summary)")
+            }
         }
     }
 
@@ -111,8 +110,10 @@ struct InsightsOverview: View {
         VStack(alignment: .leading, spacing: Space.section) {
             if report.readings.isEmpty {
                 emptyRange
+                postsSection
             } else {
                 takeaways
+                postsSection.id("posts")
                 TrendSection(report: report).id("trend")
                 ComparisonTable(report: report).id("table")
                 shapeSection.id("shape")
@@ -141,9 +142,31 @@ struct InsightsOverview: View {
         }
     }
 
+    private var postsSection: some View {
+        let posts = PostsList.filtered(model.data.posts, filters: report.filters, now: model.now)
+        return VStack(alignment: .leading, spacing: 10) {
+            DashHeader(title: "Your posts", trailing: posts.count == model.data.posts.count ? InsightsEngine.posts(posts.count) : "\(posts.count) of \(model.data.posts.count) posts")
+            ForEach(posts.prefix(3)) { post in
+                Button { model.postsPath.append(.post(post.id)) } label: { PostRow(post: post) }
+                    .buttonStyle(ChunkPress(tone: .white, radius: 24))
+            }
+            Button { model.postsPath.append(.allPosts) } label: {
+                HStack {
+                    Text("See all posts").font(.label(.subheadline))
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.footnote.weight(.heavy)).foregroundStyle(PL.inkFaint)
+                }
+                .foregroundStyle(PL.violet)
+                .padding(.horizontal, 16).frame(minHeight: 50)
+            }
+            .buttonStyle(ChunkPress(tone: .white, radius: 20, lip: 3))
+            .accessibilityHint("Opens the full list of posts")
+        }
+    }
+
     private var takeaways: some View {
         VStack(alignment: .leading, spacing: 10) {
-            DashHeader(title: "Key takeaways", subtitle: "What changed, what stands out, and one thing to try.")
+            DashHeader(title: "Key takeaways")
             ForEach(report.insights) { InsightCard(insight: $0) }
         }
     }
@@ -238,7 +261,7 @@ struct InsightsOverview: View {
 
     private var questSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            DashHeader(title: "Quest results", subtitle: "Posts where you tried a quest, compared with your usual on the quest's measure. All time.")
+            DashHeader(title: "Quest results", subtitle: "Posts where you tried a quest, compared with your usual. All time.")
             if report.quests.isEmpty {
                 Text(model.data.activeQuest == nil ? "Accept a quest from a recap, try it on a post, and its result appears here."
                      : "Your active quest is waiting. Try it on your next post.")
@@ -247,7 +270,7 @@ struct InsightsOverview: View {
                 DataGroup {
                     ForEach(Array(report.quests.enumerated()), id: \.element.id) { i, q in
                         if i > 0 { Hairline() }
-                        Button { model.postsPath.append(q.post.id) } label: {
+                        Button { model.postsPath.append(.post(q.post.id)) } label: {
                             HStack(spacing: 12) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(QuestLibrary.template(q.quest.templateID).title).font(.label(.subheadline))
@@ -281,7 +304,7 @@ struct InsightsOverview: View {
     private var coverageSection: some View {
         let locked = report.coverage.filter { !$0.isUnlocked }
         return VStack(alignment: .leading, spacing: 10) {
-            DashHeader(title: "Data coverage", subtitle: "Which numbers your posts in this view include. Blank stays blank; it's never counted as zero.")
+            DashHeader(title: "Data coverage", subtitle: "Which numbers your posts include. Blank is never counted as zero.")
             DataGroup {
                 ForEach(Array(report.coverage.enumerated()), id: \.element.id) { i, c in
                     if i > 0 { Hairline() }
@@ -299,7 +322,7 @@ struct InsightsOverview: View {
             }
             if let first = locked.first {
                 unlock(text: "\(first.metric.title) needs \(first.metric.requiredInputs) on at least 3 posts. Add them when you update a post.",
-                       action: "Update posts") { model.insightsSegment = .posts }
+                       action: "See your posts") { model.postsPath = [.allPosts] }
             }
         }
     }

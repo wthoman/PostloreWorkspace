@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import WebKit
 
 /// Parses, validates, and normalizes TikTok post links. Pure and synchronous; short links are
 /// resolved separately by `TikTokLinkResolver` because that needs the network.
@@ -172,6 +173,9 @@ struct TikTokPreview: Equatable {
     var authorName: String?
     var authorHandle: String?
     var thumbnailURL: URL?
+    /// From the public video page, when TikTok includes it.
+    var durationSeconds: Int?
+    var postedAt: Date?
 }
 
 enum TikTokPreviewError: LocalizedError, Equatable {
@@ -189,17 +193,53 @@ enum TikTokPreviewError: LocalizedError, Equatable {
 }
 
 /// Public previews only: a link never unlocks watch time, retention, followers, or sales.
-/// Uses TikTok's documented oEmbed endpoint (developers.tiktok.com/doc/embed-videos). It needs no
-/// credentials. A real cover for every video requires TikTok's Display API, which needs an approved
-/// developer app, the creator's OAuth consent (video.list scope), and a token-exchange backend.
+///
+/// The cover is looked for in three places, in order:
+/// 1. TikTok's documented oEmbed endpoint (developers.tiktok.com/doc/embed-videos). It currently returns
+///    the title and author but no thumbnail.
+/// 2. The public video page, which carries the cover, caption, length, and post time in its page data.
+///    This is the same page anyone sees without signing in. It isn't a documented API, so it can change.
+/// 3. TikTok's embed player, rendered off screen. Postlore reads the player's poster image, or takes a
+///    snapshot of the first frame when no poster is exposed.
+/// No step signs in, sends cookies, or touches private analytics.
 enum TikTokPreviewService {
+    static let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+
+    private static func session(timeout: TimeInterval) -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = timeout
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        config.urlCache = nil
+        return URLSession(configuration: config)
+    }
+
+    /// Title and author from oEmbed, then cover, length, and post time from the public page.
     static func fetch(videoID: String, canonicalURL: String) async throws -> TikTokPreview {
+        var preview = TikTokPreview(videoID: videoID)
+        var oembedError: TikTokPreviewError?
+        do {
+            preview = try await oembed(videoID: videoID, canonicalURL: canonicalURL)
+        } catch let e as TikTokPreviewError {
+            oembedError = e
+        }
+        if oembedError == .offline { throw TikTokPreviewError.offline }
+        if let page = try? await pageData(videoID: videoID, username: TikTokLink.parse(canonicalURL)?.username) {
+            preview.thumbnailURL = preview.thumbnailURL ?? page.thumbnailURL
+            preview.title = preview.title ?? page.title
+            preview.authorHandle = preview.authorHandle ?? page.authorHandle
+            preview.durationSeconds = page.durationSeconds
+            preview.postedAt = page.postedAt
+            return preview
+        }
+        if let oembedError { throw oembedError }
+        return preview
+    }
+
+    static func oembed(videoID: String, canonicalURL: String) async throws -> TikTokPreview {
         var comps = URLComponents(string: "https://www.tiktok.com/oembed")!
         comps.queryItems = [URLQueryItem(name: "url", value: canonicalURL)]
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 12
-        config.httpCookieStorage = nil
-        let session = URLSession(configuration: config)
+        let session = session(timeout: 12)
         defer { session.finishTasksAndInvalidate() }
         let data: Data, response: URLResponse
         do {
@@ -222,14 +262,93 @@ enum TikTokPreviewService {
                              authorName: str("author_name"), authorHandle: str("author_unique_id"), thumbnailURL: thumb)
     }
 
+    /// Reads the public video page's embedded data.
+    static func pageData(videoID: String, username: String?) async throws -> TikTokPreview {
+        let handle = username.map { $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "" } ?? ""
+        guard let url = URL(string: "https://www.tiktok.com/@\(handle)/video/\(videoID)") else { throw TikTokPreviewError.server }
+        var request = URLRequest(url: url)
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("text/html", forHTTPHeaderField: "Accept")
+        let session = session(timeout: 15)
+        defer { session.finishTasksAndInvalidate() }
+        let (data, response) = try await session.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200, let final = response.url, TikTokLink.isTikTokHost(final.host ?? ""),
+              let html = String(data: data, encoding: .utf8) else { throw TikTokPreviewError.server }
+        guard let preview = parsePage(html, videoID: videoID) else { throw TikTokPreviewError.unavailable }
+        return preview
+    }
+
+    /// Finds the post matching `videoID` in the page's JSON and reads its cover. Falls back to the page's
+    /// `og:image` when the JSON layout changes.
+    static func parsePage(_ html: String, videoID: String) -> TikTokPreview? {
+        var result = TikTokPreview(videoID: videoID)
+        if let json = scriptJSON(html, id: "__UNIVERSAL_DATA_FOR_REHYDRATION__") ?? scriptJSON(html, id: "SIGI_STATE"),
+           let item = findItem(json, videoID: videoID) {
+            let video = item["video"] as? [String: Any]
+            var candidates: [Any?] = [video?["cover"], video?["originCover"], video?["dynamicCover"]]
+            if let images = (item["imagePost"] as? [String: Any])?["images"] as? [[String: Any]],
+               let list = ((images.first?["imageURL"] as? [String: Any])?["urlList"] as? [String]) {
+                candidates.insert(list.first, at: 0)
+            }
+            if let cover = (item["imagePost"] as? [String: Any])?["cover"] as? [String: Any],
+               let list = (cover["imageURL"] as? [String: Any])?["urlList"] as? [String] {
+                candidates.insert(list.first, at: 0)
+            }
+            result.thumbnailURL = candidates.lazy.compactMap { ($0 as? String).flatMap(httpsURL) }.first
+            if let desc = item["desc"] as? String, !desc.trimmingCharacters(in: .whitespaces).isEmpty { result.title = desc }
+            if let d = video?["duration"] as? Int, d > 0 { result.durationSeconds = d }
+            else if let d = video?["duration"] as? Double, d > 0 { result.durationSeconds = Int(d.rounded()) }
+            let created = (item["createTime"] as? String).flatMap(Double.init) ?? (item["createTime"] as? Double)
+            if let created, created > 0 { result.postedAt = Date(timeIntervalSince1970: created) }
+            result.authorHandle = (item["author"] as? [String: Any])?["uniqueId"] as? String
+        }
+        if result.thumbnailURL == nil, let og = metaContent(html, property: "og:image") {
+            result.thumbnailURL = httpsURL(og)
+        }
+        return result.thumbnailURL == nil && result.title == nil ? nil : result
+    }
+
+    private static func httpsURL(_ raw: String) -> URL? {
+        guard let u = URL(string: raw), u.scheme == "https", u.host != nil else { return nil }
+        return u
+    }
+
+    private static func scriptJSON(_ html: String, id: String) -> Any? {
+        guard let open = html.range(of: "<script id=\"\(id)\""),
+              let tagEnd = html.range(of: ">", range: open.upperBound..<html.endIndex),
+              let close = html.range(of: "</script>", range: tagEnd.upperBound..<html.endIndex) else { return nil }
+        return try? JSONSerialization.jsonObject(with: Data(html[tagEnd.upperBound..<close.lowerBound].utf8))
+    }
+
+    /// Depth-first search for the dictionary describing this post.
+    private static func findItem(_ node: Any, videoID: String, depth: Int = 0) -> [String: Any]? {
+        guard depth < 14 else { return nil }
+        if let dict = node as? [String: Any] {
+            if (dict["id"] as? String) == videoID, dict["video"] != nil || dict["imagePost"] != nil { return dict }
+            for value in dict.values { if let hit = findItem(value, videoID: videoID, depth: depth + 1) { return hit } }
+        } else if let array = node as? [Any] {
+            for value in array.prefix(50) { if let hit = findItem(value, videoID: videoID, depth: depth + 1) { return hit } }
+        }
+        return nil
+    }
+
+    private static func metaContent(_ html: String, property: String) -> String? {
+        guard let r = html.range(of: "property=\"\(property)\""),
+              let tagStart = html.range(of: "<meta", options: .backwards, range: html.startIndex..<r.lowerBound),
+              let tagEnd = html.range(of: ">", range: r.upperBound..<html.endIndex) else { return nil }
+        let tag = String(html[tagStart.lowerBound..<tagEnd.upperBound])
+        guard let c = tag.range(of: "content=\""), let q = tag.range(of: "\"", range: c.upperBound..<tag.endIndex) else { return nil }
+        return String(tag[c.upperBound..<q.lowerBound]).replacingOccurrences(of: "&amp;", with: "&")
+    }
+
     /// Downloads a cover image, checking it really is an image.
     static func downloadImage(_ url: URL) async throws -> UIImage {
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 15
-        let session = URLSession(configuration: config)
+        var request = URLRequest(url: url)
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        let session = session(timeout: 15)
         defer { session.finishTasksAndInvalidate() }
         do {
-            let (data, response) = try await session.data(from: url)
+            let (data, response) = try await session.data(for: request)
             guard (response as? HTTPURLResponse)?.statusCode == 200,
                   (response.mimeType ?? "").hasPrefix("image/"), let image = UIImage(data: data) else { throw TikTokPreviewError.server }
             return image
@@ -294,5 +413,134 @@ enum ImageStore {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         return UIGraphicsImageRenderer(size: target, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: target)) }
+    }
+}
+
+// MARK: - Frame grabber
+
+/// Last resort for a cover: hosts TikTok's embed player (developers.tiktok.com/doc/embed-player) in an
+/// iframe inside an invisible, cookie-free web view, the same way a website embeds it. A small script in
+/// the player frame reports its poster image; if none is exposed, Postlore snapshots the first frame.
+@MainActor
+final class TikTokFrameGrabber: NSObject, WKNavigationDelegate {
+    /// The embed player shows an "open the app" screen to phone browsers, so it's opened as desktop Safari.
+    static let desktopUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+    private var webView: WKWebView?
+
+    static func grab(videoID: String, timeout: TimeInterval = 12) async -> UIImage? {
+        let grabber = TikTokFrameGrabber()
+        defer { grabber.tearDown() }
+        return await grabber.run(videoID: videoID, timeout: timeout)
+    }
+
+    private var frameState: PageState?
+
+    private func run(videoID: String, timeout: TimeInterval) async -> UIImage? {
+        guard !videoID.isEmpty, videoID.allSatisfy(\.isNumber) else { return nil }
+        let src = "https://www.tiktok.com/player/v1/\(videoID)?controls=0&progress_bar=0&play_button=0&volume_control=0&fullscreen_button=0&timestamp=0&loop=0&autoplay=1&muted=1&music_info=0&description=0&rel=0&native_context_menu=0&closed_caption=0&embed_from=oembed"
+        // The player is made to run inside an iframe, the way TikTok's own embed code places it.
+        let html = """
+        <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>html,body{margin:0;height:100%;background:#000;overflow:hidden}iframe{border:0;width:100%;height:100%}</style></head>
+        <body><iframe src="\(src)" allow="autoplay; encrypted-media"></iframe></body></html>
+        """
+
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
+        // Runs inside the TikTok frame and reports the poster and whether a frame is showing.
+        let reporter = """
+        if (location.hostname.endsWith('tiktok.com')) {
+          setInterval(() => {
+            const v = document.querySelector('video');
+            let poster = v && v.poster ? v.poster : null;
+            if (!poster) {
+              let best = null, area = 0;
+              document.querySelectorAll('img').forEach(i => {
+                const a = i.naturalWidth * i.naturalHeight;
+                if (i.complete && a > area && i.naturalHeight >= i.naturalWidth) { area = a; best = i.currentSrc || i.src; }
+              });
+              if (area >= 120000) poster = best;
+            }
+            window.webkit.messageHandlers.grab.postMessage(JSON.stringify({
+              poster: poster, ready: !!(v && v.readyState >= 2 && v.videoWidth > 0)
+            }));
+          }, 300);
+        }
+        """
+        config.userContentController.addUserScript(WKUserScript(source: reporter, injectionTime: .atDocumentEnd, forMainFrameOnly: false))
+        config.userContentController.add(WeakHandler(self), name: "grab")
+        // 9:16, the shape of a TikTok cover.
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 360, height: 640), configuration: config)
+        web.navigationDelegate = self
+        web.customUserAgent = Self.desktopUserAgent
+        web.isUserInteractionEnabled = false
+        web.isOpaque = true
+        web.backgroundColor = .black
+        // Rendering needs a window. Park it far off screen.
+        if let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first {
+            web.frame.origin = CGPoint(x: -4000, y: 0)
+            window.addSubview(web)
+        }
+        webView = web
+        web.loadHTMLString(html, baseURL: URL(string: "https://postlore.app/embed"))
+
+        let deadline = Date().addingTimeInterval(timeout)
+        var videoReadySince: Date?
+        while Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(400))
+            guard let state = frameState else { continue }
+            if let poster = state.poster, let posterURL = URL(string: poster), posterURL.scheme == "https",
+               let image = try? await TikTokPreviewService.downloadImage(posterURL) {
+                return image
+            }
+            if state.videoReady {
+                // Give the first frame a moment to paint before the snapshot.
+                if let since = videoReadySince, Date().timeIntervalSince(since) > 0.6 { return await snapshot() }
+                videoReadySince = videoReadySince ?? Date()
+            }
+        }
+        return nil
+    }
+
+    fileprivate func receive(_ body: Any) {
+        guard let raw = body as? String, let obj = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] else { return }
+        frameState = PageState(poster: obj["poster"] as? String, videoReady: obj["ready"] as? Bool ?? false)
+    }
+
+    private struct PageState { var poster: String?; var videoReady: Bool }
+
+    private func snapshot() async -> UIImage? {
+        guard let webView else { return nil }
+        let config = WKSnapshotConfiguration()
+        config.afterScreenUpdates = true
+        return try? await webView.takeSnapshot(configuration: config)
+    }
+
+    private func tearDown() {
+        webView?.configuration.userContentController.removeScriptMessageHandler(forName: "grab")
+        webView?.stopLoading()
+        webView?.navigationDelegate = nil
+        webView?.removeFromSuperview()
+        webView = nil
+    }
+
+
+    /// Stays on TikTok: anything else is cancelled.
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
+        guard let url = navigationAction.request.url else { return .cancel }
+        // The wrapper page itself, then TikTok only.
+        if url.host == "postlore.app" || url.scheme == "about" { return navigationAction.targetFrame?.isMainFrame == true ? .allow : .cancel }
+        return TikTokLink.isTikTokHost(url.host ?? "") ? .allow : .cancel
+    }
+}
+
+/// Avoids a retain cycle between the web view's content controller and the grabber.
+private final class WeakHandler: NSObject, WKScriptMessageHandler {
+    weak var target: TikTokFrameGrabber?
+    init(_ target: TikTokFrameGrabber) { self.target = target }
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        MainActor.assumeIsolated { target?.receive(message.body) }
     }
 }

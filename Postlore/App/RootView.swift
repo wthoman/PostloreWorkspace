@@ -40,7 +40,7 @@ struct MainTabs: View {
             Group {
                 switch sheet {
                 case .addPost: AddPostFlowView()
-                case .editPost(let id): PostEditorView(editing: id)
+                case .editPost(let id, let mode): PostEditorView(editing: id, mode: mode)
                 case .settings: ProfileView(asSheet: true)
                 case .avatar: AvatarEditorView()
                 case .quest(let id): QuestDetailView(questID: id)
@@ -53,9 +53,10 @@ struct MainTabs: View {
             .presentationBackground { StarCanvas() }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { model.refresh() }
+            if phase == .active { model.refresh(); Task { await model.fillMissingCovers() } }
         }
         .onAppear { model.refresh() }
+        .task { await model.fillMissingCovers() }
     }
 }
 
@@ -110,11 +111,11 @@ struct PagedTabs: View {
         @Bindable var model = model
         switch tab {
         case .home:
-            NavigationStack(path: $model.homePath) { HomeView().postDestinations() }
+            NavigationStack(path: $model.homePath) { HomeView().postDestinations(path: model.homePath, root: AppTab.home.title) }
         case .insights:
-            NavigationStack(path: $model.postsPath) { InsightsView().postDestinations() }
+            NavigationStack(path: $model.postsPath) { InsightsView().postDestinations(path: model.postsPath, root: AppTab.insights.title) }
         case .journey:
-            NavigationStack(path: $model.journeyPath) { JourneyView().postDestinations() }
+            NavigationStack(path: $model.journeyPath) { JourneyView().postDestinations(path: model.journeyPath, root: AppTab.journey.title) }
         case .you:
             ProfileView()
         }
@@ -122,8 +123,25 @@ struct PagedTabs: View {
 }
 
 extension View {
-    func postDestinations() -> some View {
-        navigationDestination(for: UUID.self) { PostDetailView(postID: $0) }
+    /// Post screens inside a tab. Each gets a back button naming the screen underneath it.
+    func postDestinations(path: [PostRoute], root: String) -> some View {
+        navigationDestination(for: PostRoute.self) { route in
+            Group {
+                switch route {
+                case .post(let id): PostDetailView(postID: id)
+                case .allPosts: AllPostsPage()
+                }
+            }
+            .environment(\.backTitle, postParentTitle(of: route, in: path, root: root))
+        }
+    }
+}
+
+private func postParentTitle(of route: PostRoute, in path: [PostRoute], root: String) -> String {
+    guard let i = path.lastIndex(of: route), i > 0 else { return root }
+    switch path[i - 1] {
+    case .allPosts: return "All posts"
+    case .post: return "Post"
     }
 }
 

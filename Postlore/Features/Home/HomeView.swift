@@ -29,7 +29,6 @@ struct HomeView: View {
                             InsightCard(insight: top)
                             Button {
                                 withAnimation(.snappy) {
-                                    model.insightsSegment = .overview
                                     model.tab = .insights
                                 }
                             } label: { LinkLabel(title: "See all insights") }
@@ -239,7 +238,7 @@ struct PostCard: View {
         let post = recap.post
         let m = post.latestMetrics
         let style = SceneStyle.forOutcome(recap.record.outcome)
-        Button { model.homePath.append(post.id) } label: {
+        Button { model.homePath.append(.post(post.id)) } label: {
             ZStack(alignment: .bottomLeading) {
                 LoreSceneView(kind: SceneKind(outcome: recap.record.outcome), groundLevel: 0.86, motifAnchor: CGPoint(x: 0.6, y: 0.26))
                 LinearGradient(colors: [.clear, .black.opacity(0.3)], startPoint: .center, endPoint: .bottom)
@@ -426,7 +425,7 @@ struct PendingNote: View {
 
     var body: some View {
         if let pending = model.pendingPost {
-            Button { model.homePath.append(pending.id) } label: {
+            Button { model.homePath.append(.post(pending.id)) } label: {
                 HStack(spacing: 14) {
                     IconSquare(symbol: "hourglass", tone: .sky)
                     VStack(alignment: .leading, spacing: 2) {

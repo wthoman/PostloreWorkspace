@@ -80,13 +80,32 @@ struct PressableStyle: ButtonStyle {
     }
 }
 
-/// Chunky "Back" pill. Words, not arrows.
+/// The screen a pushed page returns to, shown on its back button ("‹ You", "‹ Insights").
+private struct BackTitleKey: EnvironmentKey { static let defaultValue = "Back" }
+
+extension EnvironmentValues {
+    var backTitle: String {
+        get { self[BackTitleKey.self] }
+        set { self[BackTitleKey.self] = newValue }
+    }
+}
+
+/// Chunky back pill that names where it goes, so it's always clear where you'll land.
 struct BackPill: View {
+    @Environment(\.backTitle) private var backTitle
+    var title: String? = nil
     let action: () -> Void
+
     var body: some View {
-        Button("Back", action: action)
-            .buttonStyle(ChunkyButtonStyle(tone: .white, fullWidth: false, compact: true))
-            .accessibilityLabel("Back")
+        let label = title ?? backTitle
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: "chevron.left").font(.system(size: 14, weight: .heavy))
+                Text(label).lineLimit(1)
+            }
+        }
+        .buttonStyle(ChunkyButtonStyle(tone: .white, fullWidth: false, compact: true))
+        .accessibilityLabel(label == "Back" ? "Back" : "Back to \(label)")
     }
 }
 
@@ -141,46 +160,6 @@ struct ChunkyToggleStyle: ToggleStyle {
         .accessibilityElement(children: .combine)
         .accessibilityValue(configuration.isOn ? "On" : "Off")
         .accessibilityAddTraits(.isButton)
-    }
-}
-
-// MARK: - Segmented choice
-
-/// Options sit in a sunken tray; the selected one pops up as a raised sticker.
-struct ChunkySegment<T: Hashable>: View {
-    let options: [(T, String)]
-    @Binding var selection: T
-    @Namespace private var ns
-
-    var body: some View {
-        HStack(spacing: 4) {
-            ForEach(options, id: \.0) { value, title in
-                let on = value == selection
-                Button {
-                    withAnimation(.spring(duration: 0.3, bounce: 0.3)) { selection = value }
-                } label: {
-                    Text(title)
-                        .font(.label(.subheadline))
-                        .foregroundStyle(on ? PL.ink : PL.inkSoft)
-                        .frame(maxWidth: .infinity, minHeight: 40)
-                        .background {
-                            if on {
-                                RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color.white)
-                                    .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(PL.whiteLip, lineWidth: 2))
-                                    .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(PL.whiteLip).offset(y: 3))
-                                    .matchedGeometryEffect(id: "sel", in: ns)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(on ? .isSelected : [])
-            }
-        }
-        .padding(5)
-        .padding(.bottom, 3)
-        .background(RoundedRectangle(cornerRadius: 17, style: .continuous).fill(PL.lavender))
-        .sensoryFeedback(.selection, trigger: selection)
     }
 }
 

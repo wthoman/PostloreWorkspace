@@ -15,6 +15,7 @@ struct AddPostFlowView: View {
     @State private var publishedAt = Date()
     @State private var dateFromLink = false
     @State private var duration = ""
+    @State private var durationFromLink = false
     @State private var format: ContentFormat?
     @State private var topic = ""
     @State private var fields = MetricFields()
@@ -67,6 +68,13 @@ struct AddPostFlowView: View {
         .onAppear {
             publishedAt = model.now
             if model.profile.format != .mixed { format = model.profile.format }
+            #if DEBUG
+            let args = ProcessInfo.processInfo.arguments
+            if let i = args.firstIndex(of: "-PLLink"), i + 1 < args.count {
+                checker.text = args[i + 1]
+                Task { await continueFromVideo() }
+            }
+            #endif
         }
         .onDisappear {
             // A cover saved for a post that was never created is removed.
@@ -152,13 +160,13 @@ struct AddPostFlowView: View {
                     }
                     Text("Add its newer numbers instead. Your earlier readings stay, and no Fuel is counted twice.")
                         .font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
-                    Button("Update this post") { model.sheet = .editPost(id) }.buttonStyle(ChunkyButtonStyle(tone: .violet, compact: true))
+                    Button("Update this post") { model.sheet = .editPost(id, .reading) }.buttonStyle(ChunkyButtonStyle(tone: .violet, compact: true))
                 }
                 .padding(14)
                 .chunk(.sun, radius: 20)
             }
             DataGroup {
-                infoRow("lock.fill", "What the link does", "Postlore uses TikTok's public preview to look for the cover. It doesn't sign in or read private analytics.")
+                infoRow("lock.fill", "What the link does", "Postlore reads the video's public page for its cover, caption, length, and post date. It never signs in or reads private analytics.")
                 Hairline()
                 infoRow("chart.bar.fill", "What it doesn't do", "Watch time, followers, and sales aren't public. You'll enter them, or import a TikTok Studio screenshot, in step 3.")
             }
@@ -193,9 +201,14 @@ struct AddPostFlowView: View {
             dateFromLink = true
         }
         step = .details
-        if cover.image == nil || cover.source == .tiktokPreview {
+        if cover.image == nil || cover.source?.isFromTikTok == true {
             await cover.load(link)
             if title.isEmpty, let t = cover.preview?.title { title = String(t.prefix(120)) }
+            if duration.isEmpty, let d = cover.preview?.durationSeconds {
+                duration = String(format: "%d:%02d", d / 60, d % 60)
+                durationFromLink = true
+            }
+            if let posted = cover.preview?.postedAt, posted <= model.now { publishedAt = posted; dateFromLink = true }
         }
     }
 
@@ -223,10 +236,15 @@ struct AddPostFlowView: View {
                     DatePicker("Published", selection: $publishedAt, in: ...model.now.addingTimeInterval(3600))
                         .labelsHidden().tint(PL.violet)
                     if dateFromLink {
-                        Text("Read from the video link. Adjust it if it's off.").font(.copy(.caption)).foregroundStyle(PL.inkSoft)
+                        Text("Read from the TikTok video. Adjust it if it's off.").font(.copy(.caption)).foregroundStyle(PL.inkSoft)
                     }
                 }
-                NumberField(label: "Video length", unit: "m:ss", text: $duration, placeholder: "0:34", required: true)
+                VStack(alignment: .leading, spacing: 6) {
+                    NumberField(label: "Video length", unit: "m:ss", text: $duration, placeholder: "0:34", required: true)
+                    if durationFromLink {
+                        Text("Read from the TikTok video.").font(.copy(.caption)).foregroundStyle(PL.inkSoft)
+                    }
+                }
             }
             .padding(14)
             .chunk(.white, radius: 22)

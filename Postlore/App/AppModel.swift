@@ -16,16 +16,61 @@ enum AppTab: String, Hashable, CaseIterable, Identifiable {
     }
 }
 
-enum InsightsSegment: String, Hashable { case overview, posts }
+/// Screens pushed inside the Home, Insights, and Journey tabs.
+enum PostRoute: Hashable {
+    case post(UUID)
+    case allPosts
+}
+
+/// The three ways to change a saved post. Each opens as its own screen.
+enum PostEditMode: String, Hashable {
+    /// Newer lifetime totals, saved as a new dated reading.
+    case reading
+    /// Fixes a typo in a reading already saved.
+    case correction
+    /// Link, cover, title, date, length, format, topic.
+    case details
+
+    var title: String {
+        switch self {
+        case .reading: "Add newer numbers"
+        case .correction: "Fix a reading"
+        case .details: "Edit details"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .reading: "chart.line.uptrend.xyaxis"
+        case .correction: "pencil.and.scribble"
+        case .details: "square.and.pencil"
+        }
+    }
+}
 
 /// Focused pages inside the You hub.
 enum YouRoute: Hashable {
     case profile, goals, content, schedule, avatar, notifications, sources, privacy, help, method, glossary
+
+    var title: String {
+        switch self {
+        case .profile: "Creator profile"
+        case .goals: "Goals"
+        case .content: "Content preferences"
+        case .schedule: "Posting schedule"
+        case .avatar: "Your co-pilot"
+        case .notifications: "Notifications"
+        case .sources: "Data sources"
+        case .privacy: "Privacy"
+        case .help, .glossary: "Metric definitions"
+        case .method: "How Postlore reads your numbers"
+        }
+    }
 }
 
 enum AppSheet: Identifiable, Equatable {
     case addPost
-    case editPost(UUID)
+    case editPost(UUID, PostEditMode)
     case settings
     case avatar
     case quest(UUID)
@@ -35,7 +80,7 @@ enum AppSheet: Identifiable, Equatable {
     var id: String {
         switch self {
         case .addPost: "add"
-        case .editPost(let id): "edit-\(id)"
+        case .editPost(let id, let mode): "edit-\(id)-\(mode.rawValue)"
         case .settings: "settings"
         case .avatar: "avatar"
         case .quest(let id): "quest-\(id)"
@@ -55,11 +100,10 @@ final class AppModel {
     let config: PostloreConfig
 
     var tab: AppTab = .home
-    var homePath: [UUID] = []
-    var postsPath: [UUID] = []
-    var journeyPath: [UUID] = []
+    var homePath: [PostRoute] = []
+    var postsPath: [PostRoute] = []
+    var journeyPath: [PostRoute] = []
     var youPath: [YouRoute] = []
-    var insightsSegment: InsightsSegment = .overview
     var insightFilters = InsightFilters()
     /// True while a finger is on a chart or slider, so page swipes don't steal the gesture.
     var pagingLocked = false
@@ -264,6 +308,32 @@ final class AppModel {
         if let p = data.post(id) { scheduleRecapReminder(for: p) }
     }
 
+    /// Posts already tried this session, so a video TikTok won't serve isn't retried on every launch.
+    @ObservationIgnored private var coverAttempts: Set<UUID> = []
+    @ObservationIgnored private var fillingCovers = false
+
+    /// Fetches covers in the background for your posts that have a TikTok link but no cover yet,
+    /// for example ones added before covers could be found automatically.
+    func fillMissingCovers() async {
+        guard !fillingCovers, !isDemo else { return }
+        fillingCovers = true
+        defer { fillingCovers = false }
+        let targets = personal.posts.filter { $0.coverFileName == nil && $0.url != nil && !coverAttempts.contains($0.id) }.prefix(8)
+        for target in targets {
+            coverAttempts.insert(target.id)
+            guard let url = target.url, let link = TikTokLink.parse(url), link.kind == .post else { continue }
+            let loader = CoverLoader()
+            await loader.load(link)
+            guard let name = loader.fileName else { continue }
+            // Skip if the mode changed, or the post was edited or deleted meanwhile.
+            guard !isDemo, let post = personal.post(target.id), post.coverFileName == nil else { ImageStore.delete(name); continue }
+            var details = PostDetails(post)
+            details.coverFileName = name
+            details.coverSource = loader.source
+            updateDetails(post.id, details: details)
+        }
+    }
+
     func updateDetails(_ id: UUID, details: PostDetails) {
         let oldCover = data.post(id)?.coverFileName
         mutate { engine, d in engine.updateDetails(id, with: details, data: &d) }
@@ -308,9 +378,9 @@ final class AppModel {
         mutate { engine, d in engine.deletePost(id, data: &d) }
         ImageStore.delete(cover)
         notifications?.cancelRecapReminder(for: id)
-        homePath.removeAll { $0 == id }
-        postsPath.removeAll { $0 == id }
-        journeyPath.removeAll { $0 == id }
+        homePath.removeAll { $0 == .post(id) }
+        postsPath.removeAll { $0 == .post(id) }
+        journeyPath.removeAll { $0 == .post(id) }
     }
 
     func updateRecap(_ id: UUID) {
@@ -429,8 +499,7 @@ final class AppModel {
         guard data.post(id) != nil else { return }
         sheet = nil
         tab = .insights
-        insightsSegment = .posts
-        postsPath = [id]
+        postsPath = [.post(id)]
     }
 
     // MARK: Previews

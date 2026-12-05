@@ -37,6 +37,30 @@ struct TikTokLinkTests {
         #expect(abs(date.timeIntervalSince1970 - 1_564_234_353) < 1)
     }
 
+    @Test func readsCoverAndDetailsFromPublicPage() throws {
+        let html = #"""
+        <html><head><meta property="og:image" content="https://example.tiktokcdn.com/og.jpg"></head><body>
+        <script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">{"__DEFAULT_SCOPE__":{"webapp.video-detail":{"itemInfo":{"itemStruct":{"id":"7300000000000000000","desc":"My video","createTime":"1700000000","author":{"uniqueId":"me"},"video":{"duration":34,"cover":"https://p16.tiktokcdn.com/cover.jpg","originCover":"https://p16.tiktokcdn.com/origin.jpg"}}}}}}</script>
+        </body></html>
+        """#
+        let p = try #require(TikTokPreviewService.parsePage(html, videoID: "7300000000000000000"))
+        #expect(p.thumbnailURL?.absoluteString == "https://p16.tiktokcdn.com/cover.jpg")
+        #expect(p.title == "My video")
+        #expect(p.durationSeconds == 34)
+        #expect(p.postedAt == Date(timeIntervalSince1970: 1_700_000_000))
+        #expect(p.authorHandle == "me")
+    }
+
+    @Test func pageParsingIgnoresOtherVideosAndFallsBackToOGImage() throws {
+        let html = #"""
+        <meta property="og:image" content="https://example.tiktokcdn.com/og.jpg?a=1&amp;b=2">
+        <script id="__UNIVERSAL_DATA_FOR_REHYDRATION__">{"x":{"id":"111","video":{"cover":"https://wrong.example/c.jpg"}}}</script>
+        """#
+        let p = try #require(TikTokPreviewService.parsePage(html, videoID: "7300000000000000000"))
+        #expect(p.thumbnailURL?.absoluteString == "https://example.tiktokcdn.com/og.jpg?a=1&b=2")
+        #expect(TikTokPreviewService.parsePage("<html>nothing</html>", videoID: "1") == nil)
+    }
+
     @Test func fingerprintUsesVideoIDAcrossLinkForms() {
         let a = Post.fingerprint(title: "A", publishedAt: t0, url: "https://www.tiktok.com/@me/video/7300000000000000000")
         let b = Post.fingerprint(title: "B", publishedAt: t0 + 60, url: "https://m.tiktok.com/v/7300000000000000000.html")
