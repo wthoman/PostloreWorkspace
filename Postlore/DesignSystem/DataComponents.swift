@@ -315,7 +315,13 @@ struct HubRow: View {
         VStack(spacing: 0) {
             Button(action: action) {
                 HStack(spacing: 12) {
-                    IconSquare(symbol: symbol, tone: tone, size: 36)
+                    // One quiet icon style for every row; color is reserved for state and selection.
+                    Image(systemName: symbol)
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .foregroundStyle(PL.violet)
+                        .frame(width: 34, height: 34)
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(PL.lavenderSoft))
+                        .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(title).font(.label(.body)).foregroundStyle(PL.ink)
                         if let summary {
@@ -330,7 +336,7 @@ struct HubRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(HubRowPress())
-            if showsDivider { Hairline().padding(.leading, 62) }
+            if showsDivider { Hairline().padding(.leading, 60) }
         }
     }
 }
@@ -355,8 +361,8 @@ struct DetailPage<Content: View>: View {
             VStack(alignment: .leading, spacing: 22) {
                 VStack(alignment: .leading, spacing: 6) {
                     BackPill { dismiss() }.padding(.bottom, 4)
-                    Text(title).font(.display(.largeTitle)).foregroundStyle(PL.ink)
-                    if let subtitle { Text(subtitle).font(.copy(.subheadline)).foregroundStyle(PL.inkSoft).fixedSize(horizontal: false, vertical: true) }
+                    Text(title).font(.display(.title)).foregroundStyle(PL.ink)
+                    if let subtitle { Text(subtitle).font(.copy(.footnote)).foregroundStyle(PL.inkSoft).fixedSize(horizontal: false, vertical: true) }
                 }
                 content
             }

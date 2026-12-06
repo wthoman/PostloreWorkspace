@@ -38,6 +38,7 @@ struct ProfileView: View {
                 case .privacy: PrivacyPage()
                 case .help, .glossary: GlossaryPage()
                 case .method: MethodologyView()
+                case .activity: ActivityStatsView()
                 }
     }
 }
@@ -60,11 +61,16 @@ private struct YouHub: View {
                         Button("Done", action: close).buttonStyle(ChunkyButtonStyle(tone: .white, fullWidth: false, compact: true))
                     }
                 } else {
-                    AppHeader()
-                    Text("You").font(.display(.largeTitle))
+                    PageHeader(title: "You")
                 }
 
                 profileCard(p)
+
+                HubGroup(title: "Activity") {
+                    HubRow(symbol: "chart.bar.xaxis", tone: .lavender, title: YouRoute.activity.title,
+                           summary: activitySummary,
+                           showsDivider: false) { open(.activity) }
+                }
 
                 HubGroup(title: "Your plan") {
                     HubRow(symbol: plan.goal.symbol, tone: .lime, title: YouRoute.goals.title,
@@ -81,7 +87,7 @@ private struct YouHub: View {
 
                 HubGroup(title: "Your data") {
                     HubRow(symbol: "externaldrive.fill", tone: .sky, title: YouRoute.sources.title,
-                           summary: model.isDemo ? "Showing the demo journey" : "Showing \(InsightsEngine.posts(model.personal.posts.count)) of yours") { open(.sources) }
+                           summary: "\(InsightsEngine.posts(model.personal.posts.count)) · typed, screenshots, links") { open(.sources) }
                     HubRow(symbol: "lock.fill", tone: .lime, title: YouRoute.privacy.title, summary: "Stored on this device · delete anytime", showsDivider: false) { open(.privacy) }
                 }
 
@@ -129,8 +135,13 @@ private struct YouHub: View {
         return "\(all.filter { $0.fuel <= fuel }.count) of \(all.count) unlocked" + (next.map { " · next at \($0.fuel) Fuel" } ?? "")
     }
 
+    private var activitySummary: String {
+        let quests = model.data.attempts.filter(\.tried).count
+        let comebacks = JourneyService.comebacks(model.data, now: model.now).count
+        return "\(model.data.totalFuel) Fuel · \(quests) quest\(quests == 1 ? "" : "s") tried · \(comebacks) comeback\(comebacks == 1 ? "" : "s")"
+    }
+
     private var notificationSummary: String {
-        if model.isDemo { return "Only for your own posts" }
         let n = model.personal.profile.notifications
         switch (n.recapReminders, n.scheduleReminders) {
         case (true, true): return "Recaps and posting days"
@@ -495,10 +506,6 @@ struct NotificationsPage: View {
     var body: some View {
         let n = model.personal.profile.notifications
         DetailPage(title: YouRoute.notifications.title) {
-            if model.isDemo {
-                Text("Reminders only cover your own posts. Switch to My posts in Data sources to change them.")
-                    .font(.copy(.subheadline)).foregroundStyle(PL.inkSoft)
-            }
             DataGroup {
                 Toggle(isOn: Binding(get: { n.recapReminders }, set: { on in Task { await model.setRecapReminders(on) } })) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -532,8 +539,6 @@ struct NotificationsPage: View {
                     .padding(.vertical, 14)
                 }
             }
-            .disabled(model.isDemo)
-            .opacity(model.isDemo ? 0.5 : 1)
         }
     }
 }
@@ -542,19 +547,9 @@ struct NotificationsPage: View {
 
 struct DataSourcesPage: View {
     @Environment(AppModel.self) private var model
-    @State private var confirmReset: DemoScenario?
-
     var body: some View {
         let posts = model.data.posts
-        DetailPage(title: YouRoute.sources.title) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Showing").font(.display(.title3))
-                DataGroup {
-                    modeRow(.personal, "My posts", "\(InsightsEngine.posts(model.personal.posts.count)), kept on this device.")
-                    Hairline()
-                    modeRow(.demo, "Demo journey", "Made-up sample numbers. Your own posts stay untouched.")
-                }
-            }
+        DetailPage(title: YouRoute.sources.title, subtitle: "\(InsightsEngine.posts(posts.count)), kept on this device.") {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Sources").font(.display(.title3))
                 DataGroup {
@@ -564,52 +559,12 @@ struct DataSourcesPage: View {
                     Hairline()
                     source("link", "TikTok links", "\(posts.filter { $0.coverSource?.isFromTikTok == true }.count) covers",
                            "When you add a TikTok link, Postlore reads the video's public page for its cover, caption, length, and post date. It can't see private analytics.")
-                    if model.isDemo {
-                        Hairline()
-                        source("sparkles", "Sample data", count(posts, .sample), "The demo journey. Always labeled as sample.")
-                    }
                     Hairline()
                     source("xmark.circle", "TikTok account", "Not connected",
                            "Postlore doesn't sign in to TikTok. Automatic analytics would need TikTok's approval and your permission, which isn't set up.")
                 }
             }
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Demo journey").font(.display(.title3))
-                HStack(spacing: 10) {
-                    ForEach(DemoScenario.allCases) { s in
-                        Button(s == .fullJourney ? "Restart full demo" : "New-creator demo") { confirmReset = s }
-                            .buttonStyle(ChunkyButtonStyle(tone: .white, compact: true))
-                    }
-                }
-                Text("Starts the sample over. “New-creator” shows a recap that's still learning and one waiting to open.").font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
-            }
         }
-        .chunkyConfirm(Binding(get: { confirmReset != nil }, set: { if !$0 { confirmReset = nil } }),
-                       title: "Restart the demo?", message: "Sample posts, quests, and Fuel start fresh. Your own posts stay as they are.",
-                       confirm: "Restart demo", tone: .violet) {
-            if let s = confirmReset {
-                model.resetDemo(s)
-                if !model.isDemo { model.setMode(.demo) }
-            }
-        }
-    }
-
-    private func modeRow(_ mode: DataMode, _ title: String, _ detail: String) -> some View {
-        Button { model.setMode(mode) } label: {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.label(.subheadline))
-                    Text(detail).font(.copy(.footnote)).foregroundStyle(PL.inkSoft).multilineTextAlignment(.leading)
-                }
-                Spacer(minLength: 8)
-                StarCheck(on: model.mode == mode)
-            }
-            .foregroundStyle(PL.ink)
-            .padding(.vertical, 10)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(model.mode == mode ? [.isSelected] : [])
     }
 
     private func count(_ posts: [Post], _ s: DataSource) -> String {
@@ -655,12 +610,12 @@ struct PrivacyPage: View {
                 Text("Delete your data").font(.display(.title3))
                 Button("Delete my posts and Fuel") { confirmDelete = true }
                     .buttonStyle(ChunkyButtonStyle(tone: .danger))
-                Text("Removes your posts, readings, covers, quests, and Fuel from this device. Your profile and preferences stay, so you don't redo setup. Demo data isn't touched.")
+                Text("Removes your posts, readings, covers, quests, and Fuel from this device. Your profile and preferences stay, so you don't redo setup.")
                     .font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
             }
         }
         .chunkyConfirm($confirmDelete, title: "Delete your posts and Fuel?",
-                       message: "Everything you've entered leaves this device for good. Your setup stays. Demo data isn't touched.",
+                       message: "Everything you've entered leaves this device for good. Your setup stays.",
                        confirm: "Delete for good") { model.deletePersonalData() }
     }
 
@@ -705,7 +660,7 @@ struct MethodologyView: View {
         let c = model.config
         DetailPage(title: YouRoute.method.title) {
             item("Where numbers come from", "sparkles", .lavender,
-                 "You type numbers from TikTok Studio, import and confirm screenshots, or you're viewing the sample journey. A TikTok link identifies the video and lets Postlore look for its public cover; it never unlocks private analytics.")
+                 "You type numbers from TikTok Studio or import and confirm screenshots. A TikTok link identifies the video and lets Postlore look for its public cover; it never unlocks private analytics.")
             item("Your usual", "chart.bar.fill", .lime,
                  "Each post is compared with the median of up to \(c.baselineWindow) of your earlier posts. Never other creators, and never the post itself. Readings at a similar post age are preferred, and Postlore says when they differ.")
             item("Lore States", "moon.stars.fill", .pink,

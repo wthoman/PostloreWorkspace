@@ -48,6 +48,12 @@ enum PL {
     static let hairline = Color(hex: 0x24124F, opacity: 0.10)
     static let limeSoft = Color(hex: 0xEAFCB4)
     static let lavenderSoft = Color(hex: 0xE7DEFF)
+
+    // Performance states. Used only for change indicators and above/below marks, never decoration.
+    static let up = Color(hex: 0x3E7400)
+    static let upSoft = Color(hex: 0xE6F8B0)
+    static let down = Color(hex: 0xB8236E)
+    static let downSoft = Color(hex: 0xFFE2F1)
 }
 
 /// A color and its lip. Text color is chosen for contrast.

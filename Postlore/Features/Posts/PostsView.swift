@@ -10,11 +10,12 @@ struct AllPostsPage: View {
         let report = model.insights(model.insightFilters)
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 6) {
-                    BackPill { dismiss() }.padding(.bottom, 4)
-                    Text("All posts").font(.display(.largeTitle))
+                BackPill { dismiss() }
+                HStack(alignment: .center) {
+                    Text("All posts").font(.display(.title))
+                    Spacer()
+                    FilterButton(active: model.insightFilters.isFiltered) { model.sheet = .filters }
                 }
-                FilterBar(report: report, showsMetric: false)
                 PostsList(report: report)
             }
             .foregroundStyle(PL.ink)
@@ -37,7 +38,7 @@ struct PostsList: View {
     static func filtered(_ posts: [Post], filters f: InsightFilters, now: Date) -> [Post] {
         let start: Date? = f.range.days.map { now.addingTimeInterval(-Double($0) * 86_400) }
         return posts.sorted { $0.publishedAt > $1.publishedAt }
-            .filter { p in f.format.matches(p) && (start.map { p.publishedAt >= $0 } ?? true) }
+            .filter { p in f.matches(p) && (start.map { p.publishedAt >= $0 } ?? true) }
     }
 
     var body: some View {
@@ -49,8 +50,9 @@ struct PostsList: View {
                     Text("Showing \(posts.count) of \(all.count) posts").font(.label(.footnote)).foregroundStyle(PL.inkSoft)
                     Spacer()
                     Button("Show all") {
-                        model.insightFilters.range = .all
-                        model.insightFilters.format = .all
+                        var f = model.insightFilters.reset
+                        f.range = .all
+                        model.applyFilters(f)
                     }
                     .buttonStyle(ChunkyButtonStyle(tone: .white, fullWidth: false, compact: true))
                 }

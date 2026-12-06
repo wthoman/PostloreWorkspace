@@ -19,13 +19,19 @@ struct AddPostFlowView: View {
     @State private var format: ContentFormat?
     @State private var topic = ""
     @State private var fields = MetricFields()
+    /// When the public counts in `fields` were read from TikTok, until the creator imports over them.
+    @State private var publicReadAt: Date?
+    @State private var publicRounded = false
     @State private var imported = false
+    /// Skip rate read by the screenshot import; saved on the post's retention record.
+    @State private var importedSkipRate: Double?
     @State private var questTried: Bool?
     @State private var errors: [String] = []
     @State private var showImport = false
     @State private var skippedLink = false
     @State private var saved = false
 
+    /// A link identifies the video. Only in-memory development previews skip it.
     private var linkRequired: Bool { !model.isDemo }
 
     private var askableQuest: Quest? {
@@ -72,7 +78,10 @@ struct AddPostFlowView: View {
             let args = ProcessInfo.processInfo.arguments
             if let i = args.firstIndex(of: "-PLLink"), i + 1 < args.count {
                 checker.text = args[i + 1]
-                Task { await continueFromVideo() }
+                Task {
+                    await continueFromVideo()
+                    if args.contains("-PLToNumbers") { continueFromDetails() }
+                }
             }
             #endif
         }
@@ -83,6 +92,8 @@ struct AddPostFlowView: View {
         .sheet(isPresented: $showImport) {
             ScreenshotImportView(onConfirm: { draft in
                 fields.apply(draft)
+                importedSkipRate = draft.metrics[.skipRate].flatMap { Double($0.replacingOccurrences(of: "%", with: "")) }
+                publicReadAt = nil
                 if title.isEmpty, !draft.title.trimmingCharacters(in: .whitespaces).isEmpty { title = draft.title }
                 if let d = draft.metrics[.duration] { duration = d }
                 imported = true
@@ -121,10 +132,12 @@ struct AddPostFlowView: View {
                 Button(checker.state == .checking ? "Checking link…" : "Continue") { Task { await continueFromVideo() } }
                     .buttonStyle(.plLime)
                     .disabled(checker.state == .checking)
+                #if DEBUG
                 if !linkRequired {
-                    Button("Skip the link (demo only)") { skippedLink = true; checker.reset(); step = .details }
+                    Button("Skip the link (preview only)") { skippedLink = true; checker.reset(); step = .details }
                         .font(.label(.footnote)).foregroundStyle(PL.violet).frame(minHeight: 36)
                 }
+                #endif
             case .details:
                 Button("Continue to numbers") { continueFromDetails() }.buttonStyle(.plLime)
             case .numbers:
@@ -166,9 +179,9 @@ struct AddPostFlowView: View {
                 .chunk(.sun, radius: 20)
             }
             DataGroup {
-                infoRow("lock.fill", "What the link does", "Postlore reads the video's public page for its cover, caption, length, and post date. It never signs in or reads private analytics.")
+                infoRow("lock.fill", "What the link fills in", "From the video's public page: cover, caption, length, post date, creator name, and its views, likes, comments, shares, and saves. It never signs in.")
                 Hairline()
-                infoRow("chart.bar.fill", "What it doesn't do", "Watch time, followers, and sales aren't public. You'll enter them, or import a TikTok Studio screenshot, in step 3.")
+                infoRow("chart.bar.fill", "What you'll add", "Watch time, completion, followers gained, and sales aren't public. Type them or import a TikTok Studio screenshot in step 3.")
             }
             if model.data.posts.contains(where: \.needsLink) {
                 Text("Older posts without a link are still in Insights › Posts. Open one and choose Update to add its link.")
@@ -209,6 +222,8 @@ struct AddPostFlowView: View {
                 durationFromLink = true
             }
             if let posted = cover.preview?.postedAt, posted <= model.now { publishedAt = posted; dateFromLink = true }
+            if topic.isEmpty, let match = cover.preview?.matchingTopic(in: model.profile.topicList) { topic = match }
+            if let stats = cover.preview?.publicStats, fields.applyPublic(stats) { publicReadAt = stats.readAt; publicRounded = stats.looksRounded }
         }
     }
 
@@ -219,6 +234,18 @@ struct AddPostFlowView: View {
             Text("Check the basics").font(.display(.title2))
             VStack(alignment: .leading, spacing: 14) {
                 CoverPicker(loader: cover, link: skippedLink ? nil : checker.link, avatar: model.profile.avatar)
+                if let author = authorLine {
+                    Label(author, systemImage: "person.crop.circle").font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
+                }
+                if !skippedLink, let t = cover.preview?.transcript {
+                    Label(t.lines.isEmpty ? "No spoken captions on this video" : "Transcript found · \(t.lines.count) line\(t.lines.count == 1 ? "" : "s")",
+                          systemImage: "text.quote")
+                        .font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
+                }
+                if let fill = profileFill {
+                    Text("Your profile will use \(fill). Change it anytime in You › Profile.")
+                        .font(.copy(.caption)).foregroundStyle(PL.inkSoft).fixedSize(horizontal: false, vertical: true)
+                }
                 if let handle = checker.link?.username, !model.personal.profile.accountHandle.isEmpty,
                    handle.lowercased() != model.personal.profile.accountHandle.lowercased() {
                     Label("This link is from @\(handle), not @\(model.personal.profile.accountHandle). That's fine if it's yours.", systemImage: "person.crop.circle.badge.questionmark")
@@ -256,6 +283,33 @@ struct AddPostFlowView: View {
         .onChange(of: publishedAt) { _, _ in questTried = nil }
     }
 
+    /// "I-ThriftFlip · @i_thriftflip · 586.7K followers", from whatever TikTok shared.
+    private var authorLine: String? {
+        guard !skippedLink, let p = cover.preview else { return nil }
+        let handle = p.authorHandle ?? checker.link?.username
+        let parts = [p.authorName, handle.map { "@" + $0 }, p.authorFollowers.map { "\(Fmt.count($0)) followers" }].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// Name and handle to add to an empty profile on save. Only fills blanks; never replaces what the creator typed.
+    private var profileFillValues: (name: String?, handle: String?) {
+        guard !skippedLink, !model.isDemo, let p = cover.preview else { return (nil, nil) }
+        let profile = model.personal.profile
+        let name = profile.creatorName.trimmingCharacters(in: .whitespaces).isEmpty ? p.authorName : nil
+        let handle = profile.accountHandle.trimmingCharacters(in: .whitespaces).isEmpty ? (p.authorHandle ?? checker.link?.username) : nil
+        return (name, handle)
+    }
+
+    private var profileFill: String? {
+        let v = profileFillValues
+        switch (v.name, v.handle) {
+        case let (n?, h?): return "\(n) (@\(h))"
+        case let (n?, nil): return n
+        case let (nil, h?): return "@" + h
+        default: return nil
+        }
+    }
+
     private func continueFromDetails() {
         var problems: [String] = []
         if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { problems.append("Add a title or short label.") }
@@ -276,6 +330,13 @@ struct AddPostFlowView: View {
 
     // MARK: C. Numbers
 
+    /// Adding an older post with Studio detail counts as its check-in for the milestone it's at.
+    private var olderPostCheckIn: CheckIns.Ready? {
+        guard !model.isDemo, let m = CheckInMilestone.current(age: model.now.timeIntervalSince(publishedAt)),
+              CheckIns.upkeepLeft(now: model.now, data: model.data) >= FuelRules.checkIn else { return nil }
+        return CheckIns.Ready(milestone: m, amount: FuelRules.checkIn)
+    }
+
     private var numbersStep: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 6) {
@@ -290,8 +351,19 @@ struct AddPostFlowView: View {
             if imported {
                 Text("Imported. Check each number before saving. Anything the screenshot didn't show stays blank.")
                     .font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
+            } else if let read = publicReadAt {
+                Label("Views, likes, comments, shares, and saves were read from TikTok's public page (\(Fmt.dayTime(read, tz: model.profile.schedule.timeZone))). \(publicRounded ? "TikTok rounds big counts there, so check those against TikTok Studio. " : "")Add watch time, completion, and followers from TikTok Studio.", systemImage: "link")
+                    .font(.copy(.footnote)).foregroundStyle(PL.inkSoft).fixedSize(horizontal: false, vertical: true)
+            }
+            let typed = fields.parse().0
+            let mismatches = typed.flatMap { m in cover.preview?.publicStats.map { ReadingCheck.mismatches(m, at: model.now, against: [PublicReading($0)]) } } ?? []
+            if let ready = olderPostCheckIn {
+                CheckInBanner(ready: ready,
+                              hint: typed == nil ? "Add TikTok Studio numbers like watch time and completion to earn it."
+                                  : CheckIns.hint(for: typed, previous: nil, mismatched: !mismatches.isEmpty))
             }
             MetricFieldsForm(fields: $fields)
+            PublicMismatchNote(mismatches: mismatches)
             if let quest = askableQuest {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Did you try your quest?").font(.display(.headline))
@@ -334,9 +406,19 @@ struct AddPostFlowView: View {
         let cleanTopic = topic.trimmingCharacters(in: .whitespacesAndNewlines)
         let input = PostInput(title: cleanTitle, publishedAt: publishedAt, url: link?.canonicalURL, durationSeconds: Int(dur.rounded()),
                               metrics: metrics, videoID: link?.videoID, format: format, topic: cleanTopic.isEmpty ? nil : cleanTopic,
-                              coverFileName: cover.fileName, coverSource: cover.fileName == nil ? nil : cover.source)
+                              coverFileName: cover.fileName, coverSource: cover.fileName == nil ? nil : cover.source,
+                              transcript: link == nil ? nil : cover.preview?.transcript,
+                              publicStats: link == nil ? nil : cover.preview?.publicStats)
+        let fill = profileFillValues
         if let post = model.addPost(input, questTried: askableQuest == nil ? nil : questTried, importedScreenshot: imported) {
             saved = true
+            if let skip = importedSkipRate { model.setSkipRate(post.id, skip) }
+            if fill.name != nil || fill.handle != nil {
+                model.updateProfile { p in
+                    if let n = fill.name { p.displayName = n }
+                    if let h = fill.handle { p.tiktokHandle = h }
+                }
+            }
             if !cleanTopic.isEmpty, !model.profile.topicList.contains(cleanTopic) {
                 model.updateProfile { $0.topics = ($0.topics ?? []) + [cleanTopic] }
             }

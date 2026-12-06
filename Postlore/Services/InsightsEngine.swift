@@ -46,7 +46,7 @@ enum ComparisonBasis: String, CaseIterable, Identifiable, Codable {
     }
 }
 
-enum FormatFilter: Hashable, Identifiable {
+enum FormatFilter: Hashable, Identifiable, Codable {
     case all, format(ContentFormat), unlabeled
     var id: String {
         switch self {
@@ -70,6 +70,20 @@ enum FormatFilter: Hashable, Identifiable {
         case .format(let f): post.format == f
         case .unlabeled: post.format == nil
         }
+    }
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        switch raw {
+        case "all": self = .all
+        case "unlabeled": self = .unlabeled
+        default: self = ContentFormat(rawValue: raw).map(FormatFilter.format) ?? .all
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(id)
     }
 }
 
@@ -206,11 +220,29 @@ enum DashMetric: String, CaseIterable, Identifiable, Codable {
     }
 }
 
-struct InsightFilters: Equatable {
+struct InsightFilters: Equatable, Codable {
     var range: InsightRange = .days30
     var basis: ComparisonBasis = .previousPeriod
     var format: FormatFilter = .all
     var metric: DashMetric = .views
+    /// Creator topic label, or nil for every topic.
+    var topic: String? = nil
+
+    /// Format and topic together. Date range is applied separately.
+    func matches(_ post: Post) -> Bool {
+        guard format.matches(post) else { return false }
+        if let topic { return post.topic == topic }
+        return true
+    }
+
+    /// True when anything other than the chart metric differs from the defaults.
+    var isFiltered: Bool {
+        var a = self; a.metric = .views
+        return a != InsightFilters()
+    }
+
+    /// Defaults for everything the filter sheet controls, keeping the chart metric.
+    var reset: InsightFilters { InsightFilters(metric: metric) }
 
     /// "All time" has no earlier period of the same length, so it always compares with your typical.
     var effectiveBasis: ComparisonBasis { range == .all ? .typical : basis }
@@ -429,7 +461,7 @@ enum InsightsEngine {
 
     static func build(data: PostloreData, filters: InsightFilters, now: Date, config: PostloreConfig) -> InsightsReport {
         let published = data.posts.filter { $0.publishedAt <= now }.sorted { $0.publishedAt < $1.publishedAt }
-        let matching = published.filter { filters.format.matches($0) }
+        let matching = published.filter { filters.matches($0) }
         let isPending: (Post) -> Bool = { now.timeIntervalSince($0.publishedAt) < config.recapDelay || $0.latestSnapshot == nil }
 
         let start: Date? = filters.range.days.map { now.addingTimeInterval(-Double($0) * 86_400) }

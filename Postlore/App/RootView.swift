@@ -44,8 +44,10 @@ struct MainTabs: View {
                 case .settings: ProfileView(asSheet: true)
                 case .avatar: AvatarEditorView()
                 case .quest(let id): QuestDetailView(questID: id)
+                case .retention(let id): RetentionImportView(postID: id)
                 case .fuel: FuelDetailView()
                 case .labelPosts: LabelPostsView()
+                case .filters: FilterSheet(current: model.insightFilters)
                 }
             }
             .fontDesign(.rounded)
@@ -53,20 +55,41 @@ struct MainTabs: View {
             .presentationBackground { StarCanvas() }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { model.refresh(); Task { await model.fillMissingCovers() } }
+            if phase == .active { model.refresh(); model.runBackgroundUpdates() }
         }
-        .onAppear { model.refresh() }
-        .task { await model.fillMissingCovers() }
+        .onAppear {
+            model.refresh()
+            #if DEBUG
+            // `-PLClearTempStudio` strips made-up Studio numbers from TEMP test posts (run with `-PLUpdateRecaps`).
+            if ProcessInfo.processInfo.arguments.contains("-PLClearTempStudio") { model.debugClearStudioNumbersOnTempPosts() }
+            // `-PLUpdateRecaps` recomputes every recap on launch from the current numbers, for testing on a device.
+            if ProcessInfo.processInfo.arguments.contains("-PLUpdateRecaps") { model.updateRecaps(all: true) }
+            #endif
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-PLTempCleanup") { model.debugCleanupTempPosts() }
+            // `-PLRealTempPosts` rebuilds TEMP test posts from TikTok's pages, then recomputes recaps.
+            if ProcessInfo.processInfo.arguments.contains("-PLRealTempPosts") {
+                Task { await model.debugMakeTempPostsReal(); model.updateRecaps(all: true); model.runBackgroundUpdates() }
+                return
+            }
+            #endif
+            model.runBackgroundUpdates()
+        }
     }
 }
 
-/// Main destinations side by side in a paging scroll view. Swiping and the tab bar drive the same
-/// `model.tab`. Every page stays alive, so scroll position and navigation state survive switching.
+/// Main destinations side by side in a paging scroll view. Every page stays alive, so scroll position
+/// and navigation state survive switching.
+///
+/// Two ways to move, handled differently:
+/// - A swipe drives the paging scroll view interactively and moves one page at a time.
+/// - A tab-bar tap (or any `model.select`) jumps straight to the destination with animations disabled,
+///   so the pages in between are never shown.
+///
 /// Swiping turns off while a detail screen is pushed (so the back swipe works), while a sheet is up,
 /// and while a finger is on a chart or slider.
 struct PagedTabs: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The page the scroll view is showing. Kept in step with `model.tab` both ways.
     @State private var page: AppTab?
 
@@ -93,7 +116,10 @@ struct PagedTabs: View {
         }
         .onChange(of: model.tab) { _, tab in
             guard page != tab else { return }
-            withAnimation(reduceMotion ? nil : .snappy(duration: 0.32)) { page = tab }
+            // Programmatic change: jump, don't page through the destinations in between.
+            var t = Transaction()
+            t.disablesAnimations = true
+            withTransaction(t) { page = tab }
         }
         .onChange(of: page) { _, p in
             if let p, p != model.tab { model.tab = p }
@@ -180,16 +206,8 @@ struct TabBar: View {
         let selected = model.tab == tab
         let g = glyph()
         return Button {
-            if selected {
-                // Tapping the current tab returns to its top level.
-                switch tab {
-                case .home: model.homePath = []
-                case .insights: model.postsPath = []
-                case .journey: model.journeyPath = []
-                case .you: model.youPath = []
-                }
-            }
-            withAnimation(reduceMotion ? nil : .snappy(duration: 0.32)) { model.tab = tab }
+            // Direct switch; tapping the current tab returns it to its top level.
+            model.select(tab)
         } label: {
             VStack(spacing: 3) {
                 g.fill(selected ? PL.violet : PL.inkFaint)
@@ -218,24 +236,31 @@ struct TabBar: View {
 
 // MARK: - Header
 
-/// Fuel sits top-left on every main page and opens the Fuel sheet.
-struct AppHeader: View {
-    @Environment(AppModel.self) private var model
-    var title: String? = nil
+/// The top of every main page: the page's name on the left, its actions and Fuel on the right.
+/// Same height and alignment everywhere so switching pages never shifts the layout.
+struct PageHeader<Actions: View>: View {
+    let title: String
+    @ViewBuilder var actions: Actions
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(alignment: .center, spacing: 8) {
+            Text(title)
+                .font(.display(.title))
+                .foregroundStyle(PL.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 8)
+            actions
             FuelButton()
-            if model.isDemo { DemoBadge() }
-            Spacer()
-            if let title {
-                Text(title).font(.display(.headline)).foregroundStyle(PL.inkSoft)
-            } else {
-                Wordmark(style: .title3)
-            }
         }
-        .frame(minHeight: 44)
+        .frame(minHeight: 48)
+        .padding(.top, 2)
     }
+}
+
+extension PageHeader where Actions == EmptyView {
+    init(title: String) { self.init(title: title) { EmptyView() } }
 }
 
 struct FuelButton: View {

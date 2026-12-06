@@ -43,12 +43,12 @@ struct FuelDetailView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("\(total)").font(.number(.largeTitle)).monospacedDigit()
                         .contentTransition(.numericText(value: Double(total)))
-                    Text(model.isDemo ? "Fuel in the demo journey" : "Fuel earned so far").font(.label(.subheadline)).foregroundStyle(PL.inkSoft)
+                    Text("Fuel earned so far").font(.label(.subheadline)).foregroundStyle(PL.inkSoft)
                 }
                 Spacer(minLength: 0)
             }
             .accessibilityElement(children: .combine)
-            Text("Fuel rewards effort: posting toward your schedule and trying quests. Views and results never change it, and it never goes down. How a post performed is shown separately, as its Lore State.")
+            Text("Earned by posting toward your target, trying quests, and keeping your posts' numbers up to date. Views never change it, and it never goes down.")
                 .font(.copy(.subheadline)).foregroundStyle(PL.ink.opacity(0.85))
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -89,6 +89,8 @@ struct FuelDetailView: View {
                     Spacer(minLength: 0)
                 }
                 .padding(.vertical, 10)
+                Hairline()
+                upkeepRow
             }
             HStack(spacing: 10) {
                 Button("Add a post") { model.sheet = .addPost }
@@ -99,13 +101,33 @@ struct FuelDetailView: View {
                 } else if let latest = model.latestRecapPost {
                     Button("Latest recap") {
                         model.sheet = nil
-                        model.tab = .insights
+                        model.select(.insights, popToRoot: true)
                         model.postsPath = [.post(latest.id)]
                     }
                     .buttonStyle(ChunkyButtonStyle(tone: .white, compact: true))
                 }
             }
         }
+    }
+
+    private var upkeepRow: some View {
+        let waiting = model.postsWaitingForUpdate()
+        let checkIns = waiting.filter { $0.checkIn != nil }.count
+        let left = CheckIns.upkeepLeft(now: model.now, data: model.data)
+        return HStack(spacing: 12) {
+            IconSquare(symbol: FuelReason.checkIn.symbol, tone: .sky, size: 36)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(left == 0 ? "This week's update Fuel is earned"
+                     : checkIns > 0 ? "\(checkIns) post\(checkIns == 1 ? " is" : "s are") ready for a check-in"
+                     : waiting.isEmpty ? "No check-ins due right now" : "\(waiting.count) post\(waiting.count == 1 ? "" : "s") could use retention")
+                    .font(.label(.subheadline))
+                Text("\(FuelRules.weeklyUpkeepCap - left) of \(FuelRules.weeklyUpkeepCap) update Fuel this week")
+                    .font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 10)
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: Rules
@@ -131,7 +153,7 @@ struct FuelDetailView: View {
                     .accessibilityElement(children: .combine)
                 }
             }
-            Text("Updating a post's numbers, correcting a typo, or deleting and re-adding a video never pays twice.")
+            Text("Check-ins pay once per milestone, so saving numbers again, correcting a typo, or deleting and re-adding a video never pays twice. Numbers far from TikTok's public counts don't earn Fuel.")
                 .font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
         }
     }
@@ -219,6 +241,8 @@ struct FuelDetailView: View {
         case .postRecorded: .lime
         case .questAttempted: .sun
         case .comeback: .pink
+        case .checkIn: .sky
+        case .retentionAdded: .lavender
         }
     }
 }

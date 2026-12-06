@@ -40,6 +40,16 @@ enum FuelRules {
     static let comeback = 20
     /// Only posts published this recently earn "new post" Fuel. Older posts still build the baseline.
     static let newPostWindow: TimeInterval = 7 * 24 * 3600
+
+    /// A check-in: newer numbers with TikTok Studio detail at one of the post's milestones (see `CheckIns`).
+    static let checkIn = 3
+    /// Once per post: a retention curve, and separately its skip rate.
+    static let retentionCurve = 5
+    static let skipRate = 2
+    /// Check-in and retention Fuel together, per week, so upkeep never outweighs posting.
+    static let weeklyUpkeepCap = 24
+    /// Two check-ins on the same post are at least this far apart, even when a backfill crosses two milestones.
+    static let checkInGap: TimeInterval = 20 * 3600
 }
 
 /// One earning rule, described from the constants above so the copy can't drift from the logic.
@@ -61,6 +71,10 @@ extension FuelRules {
                          detail: "When you try your active quest on a later post, whatever the results. Once per quest."),
             FuelRuleInfo(reason: .comeback, amount: comeback,
                          detail: "When you post again after a post landed in Eclipse. Once per Eclipse."),
+            FuelRuleInfo(reason: .checkIn, amount: checkIn,
+                         detail: "When you update a post at \(CheckInMilestone.allCases.map(\.label).joined(separator: ", ")) with TikTok Studio numbers like watch time, completion, or new followers. Once per milestone, older posts included."),
+            FuelRuleInfo(reason: .retentionAdded, amount: retentionCurve,
+                         detail: "When you add a post's retention graph, plus \(skipRate) for its skip rate. Once per post."),
         ]
     }
 }

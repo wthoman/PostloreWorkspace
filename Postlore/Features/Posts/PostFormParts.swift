@@ -63,6 +63,23 @@ struct MetricFields: Equatable {
         return (problems.isEmpty && v != nil ? m : nil, problems)
     }
 
+    /// True when none of the counts TikTok shows publicly have been entered.
+    var publicCountsBlank: Bool { [views, likes, comments, shares, saves].allSatisfy { $0.trimmingCharacters(in: .whitespaces).isEmpty } }
+
+    /// Fills views, likes, comments, shares, and saves from the public page, only when all five are blank,
+    /// so they're never mixed with numbers from another moment. Private numbers are left alone.
+    /// Returns whether anything was filled.
+    @discardableResult
+    mutating func applyPublic(_ stats: TikTokPublicStats) -> Bool {
+        guard publicCountsBlank else { return false }
+        views = String(stats.views)
+        likes = stats.likes.map(String.init) ?? ""
+        comments = stats.comments.map(String.init) ?? ""
+        shares = stats.shares.map(String.init) ?? ""
+        saves = stats.saves.map(String.init) ?? ""
+        return true
+    }
+
     mutating func apply(_ draft: PostloreImportDraft) {
         // A new reading must not mix earlier counts with a new view count, so imported blanks stay blank.
         let d = draft.metrics

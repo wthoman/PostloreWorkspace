@@ -4,7 +4,7 @@ import SwiftUI
 /// - Add newer numbers: newer lifetime totals, saved with today's date. Earlier readings are kept.
 /// - Fix a reading: corrects a typo in place and marks it as corrected.
 /// - Edit details: link, cover, title, date, length, format, topic. Numbers untouched.
-/// None of these creates a post or earns Fuel.
+/// None of these creates a post. A newer reading with TikTok Studio detail can earn a check-in (see `CheckIns`).
 struct PostEditorView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -26,11 +26,17 @@ struct PostEditorView: View {
     @State private var format: ContentFormat?
     @State private var topic = ""
     @State private var imported = false
+    @State private var importedSkipRate: Double?
     @State private var showImport = false
     @State private var errors: [String] = []
     @State private var notice: String?
     @State private var loaded = false
     @State private var initialCover: String?
+    private enum PublicFetch: Equatable { case idle, loading, filled(Date), unavailable }
+    @State private var publicFetch: PublicFetch = .idle
+    @State private var publicRounded = false
+    @State private var fetchedTranscript: PostTranscript?
+    @State private var fetchedStats: TikTokPublicStats?
 
     private var post: Post? { editing.flatMap { model.data.post($0) } }
 
@@ -103,7 +109,7 @@ struct PostEditorView: View {
         .onAppear(perform: load)
         .onChange(of: mode) { _, new in
             errors = []; notice = nil
-            if new == .reading { fields = MetricFields() }
+            if new == .reading { fields = MetricFields(); Task { await fetchPublicCounts() } }
             if new == .correction, let p = post { pickCorrection(correctionID ?? p.latestSnapshot?.id, in: p) }
         }
         .onDisappear {
@@ -112,7 +118,9 @@ struct PostEditorView: View {
         .sheet(isPresented: $showImport) {
             ScreenshotImportView(onConfirm: { draft in
                 fields.apply(draft)
+                importedSkipRate = draft.metrics[.skipRate].flatMap { Double($0.replacingOccurrences(of: "%", with: "")) }
                 imported = true
+                publicFetch = .idle
                 showImport = false
             }, existingPostTitle: post?.title ?? "This post")
         }
@@ -130,8 +138,51 @@ struct PostEditorView: View {
             }
             Button { showImport = true } label: { Label("Import TikTok Studio screenshots", systemImage: "photo.on.rectangle.angled") }
                 .buttonStyle(ChunkyButtonStyle(tone: .white, compact: true))
+            let typed = fields.parse().0
+            let mismatches = typed.map { ReadingCheck.mismatches($0, at: model.now, against: references(post)) } ?? []
+            CheckInBanner(ready: model.checkInReady(post), next: CheckIns.nextDate(post, now: model.now),
+                          hint: typed == nil ? "Add TikTok Studio numbers like watch time and completion to earn it."
+                              : CheckIns.hint(for: typed, previous: post.latestMetrics, mismatched: !mismatches.isEmpty),
+                          timeZone: model.profile.schedule.timeZone)
+            publicFetchNote
             MetricFieldsForm(fields: $fields, previous: post.latestMetrics)
+            PublicMismatchNote(mismatches: mismatches)
         }
+    }
+
+    /// TikTok's public counts to check typed numbers against: saved automatic readings plus the one just read.
+    private func references(_ post: Post) -> [PublicReading] {
+        (post.publicReadings ?? []) + (fetchedStats.map { [PublicReading($0)] } ?? [])
+    }
+
+    @ViewBuilder private var publicFetchNote: some View {
+        switch publicFetch {
+        case .idle: EmptyView()
+        case .loading:
+            Label("Getting the latest public counts from TikTok…", systemImage: "arrow.down.circle")
+                .font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
+        case .filled(let at):
+            Label("Views, likes, comments, shares, and saves were read from TikTok's public page (\(Fmt.dayTime(at, tz: model.profile.schedule.timeZone))). \(publicRounded ? "TikTok rounds big counts there, so check those against TikTok Studio. " : "")Add watch time, completion, and followers from TikTok Studio.", systemImage: "link")
+                .font(.copy(.footnote)).foregroundStyle(PL.inkSoft).fixedSize(horizontal: false, vertical: true)
+        case .unavailable:
+            Label("TikTok's public page didn't share counts right now, so type them in.", systemImage: "exclamationmark.circle")
+                .font(.copy(.footnote)).foregroundStyle(PL.inkSoft).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// Fills the public counts for a linked post. Leaves anything already typed or imported alone.
+    private func fetchPublicCounts() async {
+        // Always read them when there's a link: they're the reference typed numbers are checked against.
+        guard mode == .reading, let p = post, let url = p.url,
+              let link = TikTokLink.parse(url), let id = link.videoID, let canonical = link.canonicalURL else { return }
+        let fill = !imported && fields.publicCountsBlank
+        if fill { publicFetch = .loading }
+        let preview = try? await TikTokPreviewService.fetch(videoID: id, canonicalURL: canonical)
+        fetchedTranscript = preview?.transcript
+        fetchedStats = preview?.publicStats
+        guard fill, mode == .reading, !imported else { publicFetch = .idle; return }
+        if let stats = preview?.publicStats, fields.applyPublic(stats) { publicFetch = .filled(stats.readAt); publicRounded = stats.looksRounded }
+        else { publicFetch = fields.publicCountsBlank ? .unavailable : .idle }
     }
 
     private func correctionMode(_ post: Post) -> some View {
@@ -212,6 +263,15 @@ struct PostEditorView: View {
         initialCover = p.coverFileName
         cover.adopt(fileName: p.coverFileName, source: p.coverSource)
         if mode == .correction { pickCorrection(p.latestSnapshot?.id, in: p) }
+        #if DEBUG
+        // `-PLDraftViews <n>` types views for QA screenshots of the check-in and mismatch notes.
+        let args = ProcessInfo.processInfo.arguments
+        if mode == .reading, let i = args.firstIndex(of: "-PLDraftViews"), i + 1 < args.count {
+            fields.views = args[i + 1]
+            fields.avgWatch = "9.4"
+        }
+        #endif
+        if mode == .reading { Task { await fetchPublicCounts() } }
         // Editing details of a linked post with no cover yet: look for it straight away.
         if mode == .details, cover.image == nil, case .valid(let link) = checker.state { Task { await cover.load(link) } }
     }
@@ -240,7 +300,9 @@ struct PostEditorView: View {
             let (metrics, problems) = fields.parse()
             errors = problems
             guard let metrics else { return }
-            if model.addReading(p.id, metrics: metrics, importedScreenshot: imported) { dismiss() }
+            if let t = fetchedTranscript, p.transcript?.lines != t.lines { model.setTranscript(p.id, t) }
+            if let skip = importedSkipRate { model.setSkipRate(p.id, skip) }
+            if model.addReading(p.id, metrics: metrics, importedScreenshot: imported, publicStats: fetchedStats).added { dismiss() }
             else { notice = "These match the last reading, so nothing new was saved." }
         case .correction:
             let (metrics, problems) = fields.parse()

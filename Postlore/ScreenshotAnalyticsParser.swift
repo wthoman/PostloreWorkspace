@@ -9,6 +9,7 @@ enum PostloreImportMetric: String, CaseIterable, Identifiable, Sendable {
     case saves = "Saves"
     case averageWatchTime = "Average watch time"
     case completion = "Watched full video"
+    case skipRate = "Skip rate"
     case totalPlayTime = "Total play time"
     case followers = "New followers"
     case duration = "Video duration"
@@ -36,6 +37,8 @@ enum PostloreImportMetric: String, CaseIterable, Identifiable, Sendable {
             return ["average watch time", "avg. watch time", "avg watch time"]
         case .completion:
             return ["watched full video", "full video watched", "completion rate"]
+        case .skipRate:
+            return ["skip rate", "skipped", "swiped away", "swipe away rate"]
         case .totalPlayTime:
             return ["total play time", "total watch time"]
         case .followers:
@@ -65,7 +68,7 @@ enum PostloreImportMetric: String, CaseIterable, Identifiable, Sendable {
     }
 
     var isPercent: Bool {
-        self == .completion || isTraffic
+        self == .completion || self == .skipRate || isTraffic
     }
 
     var isTime: Bool {
@@ -316,6 +319,11 @@ struct ScreenshotAnalyticsParser {
             text: lines.map(\.text),
             candidates: extract(from: lines)
         )
+    }
+
+    /// Every recognized line with its position (0–1, top-left origin).
+    static func lines(from imageData: Data) async throws -> [PostloreOCRLine] {
+        try await recognizeLines(from: imageData)
     }
 
     private static func recognizeLines(

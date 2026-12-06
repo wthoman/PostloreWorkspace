@@ -380,19 +380,49 @@ private func followersData(_ factors: [Double], views: Int = 10_000) -> Postlore
         let first = AppModel(store: store, notifications: nil)
         var profile = CreatorProfile()
         profile.goal = .buildCredibility
-        first.completeOnboarding(profile: profile, startWithDemo: false)
+        first.completeOnboarding(profile: profile)
         first.addPost(PostInput(title: "My real post", publishedAt: Date().addingTimeInterval(-3600), url: nil, durationSeconds: 20,
                                 metrics: PostMetrics(views: 900)), questTried: nil)
+        // Simulate a creator who left the old demo mode switched on before updating.
         first.setMode(.demo)
-        let demoCount = first.data.posts.count
+        #expect(first.isDemo)
 
-        let second = AppModel(store: store, notifications: nil) // simulated relaunch
+        let second = AppModel(store: store, notifications: nil) // simulated relaunch after the update
         #expect(second.settings.hasOnboarded)
-        #expect(second.mode == .demo)
-        #expect(second.data.posts.count == demoCount)
+        #expect(second.mode == .personal, "Demo mode was removed; a relaunch must open the creator's own data")
+        #expect(!second.isDemo)
+        #expect(second.data.posts.map(\.title) == ["My real post"])
         #expect(second.personal.profile.goal == .buildCredibility)
-        #expect(second.personal.posts.map(\.title) == ["My real post"])
         #expect(second.personal.totalFuel == FuelRules.postRecorded)
-        #expect(!second.demo.posts.contains { $0.title == "My real post" })
+        #expect(!second.data.posts.contains { $0.source == .sample }, "Sample data must never appear as personal analytics")
+
+        let third = AppModel(store: store, notifications: nil) // the migration sticks
+        #expect(third.mode == .personal)
+    }
+
+    @MainActor @Test func filtersPersistAcrossRelaunch() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let store = JSONStore(directory: dir)
+        let first = AppModel(store: store, notifications: nil)
+        first.applyFilters(InsightFilters(range: .days90, basis: .typical, format: .format(.tutorial), metric: .followersPerK, topic: "Styling"))
+        let second = AppModel(store: store, notifications: nil)
+        #expect(second.insightFilters == InsightFilters(range: .days90, basis: .typical, format: .format(.tutorial), metric: .followersPerK, topic: "Styling"))
+        #expect(second.insightFilters.isFiltered)
+        #expect(!second.insightFilters.reset.isFiltered)
+        #expect(second.insightFilters.reset.metric == .followersPerK, "Reset keeps the chart metric")
+    }
+
+    @MainActor @Test func olderSettingsWithoutFiltersStillLoad() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data(#"{"hasOnboarded":true,"creatorSetupVersion":1,"mode":"personal"}"#.utf8).write(to: dir.appendingPathComponent("settings.json"))
+        try Data(#"{"schemaVersion":1,"profile":{"goal":"growFollowers","niche":"lifestyle","customNiche":"","format":"mixed","schedule":{"postsPerWeek":3,"preferredDays":[2],"reminderHour":18,"isPaused":false,"timeZoneID":"UTC"},"avatar":{"color":"purple","accessory":"headphones","clothing":"none"},"notifications":{"recapReminders":false,"scheduleReminders":false}},"posts":[],"quests":[],"attempts":[],"fuelEvents":[],"clockOffset":0}"#.utf8)
+            .write(to: dir.appendingPathComponent("personal.json"))
+        let m = AppModel(store: JSONStore(directory: dir), notifications: nil)
+        #expect(m.errorMessage == nil)
+        #expect(m.settings.hasOnboarded)
+        #expect(m.insightFilters == InsightFilters())
+        #expect(m.personal.targetHistory == nil)
     }
 }

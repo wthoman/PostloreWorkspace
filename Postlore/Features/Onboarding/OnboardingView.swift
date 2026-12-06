@@ -191,10 +191,7 @@ struct OnboardingView: View {
             Text("\(profile.format.title) · \(profile.schedule.preferredDays.isEmpty ? "Flexible days" : Weekday.displayOrder.filter { profile.schedule.preferredDays.contains($0) }.map(\.short).joined(separator: ", "))")
                 .font(.copy(.subheadline)).foregroundStyle(PL.inkSoft)
             Text("Change any of this later in You / Settings.").font(.copy(.footnote)).foregroundStyle(PL.inkSoft)
-            Button("Enter Postlore") { model.completeOnboarding(profile: profile, startWithDemo: false) }.buttonStyle(.plLime)
-            Button("Explore a sample journey first") { model.completeOnboarding(profile: profile, startWithDemo: true) }.buttonStyle(.plQuiet)
-            Text("The sample journey uses made-up numbers and is kept apart from your own posts.")
-                .font(.label(.footnote)).foregroundStyle(PL.inkSoft)
+            Button("Enter Postlore") { model.completeOnboarding(profile: profile) }.buttonStyle(.plLime)
         }
     }
 }

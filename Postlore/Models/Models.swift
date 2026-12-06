@@ -304,7 +304,7 @@ struct CreatorProfile: Codable, Equatable {
 
 /// Where numbers came from. `remote` is reserved for a future, properly authorized integration.
 enum DataSource: String, Codable {
-    case sample, manual, remote, screenshot
+    case sample, manual, remote, screenshot, publicPage
 
     var label: String {
         switch self {
@@ -312,6 +312,7 @@ enum DataSource: String, Codable {
         case .manual: "Entered by you"
         case .remote: "Synced"
         case .screenshot: "Confirmed screenshot import"
+        case .publicPage: "Read from TikTok's public page"
         }
     }
 }
@@ -341,6 +342,54 @@ struct MetricSnapshot: Codable, Identifiable, Equatable {
     var source: DataSource
     /// Set when the creator fixed a typo in this reading instead of adding a new one.
     var correctedAt: Date? = nil
+    /// What was entered, kept only when some public counts were far from what TikTok showed publicly and
+    /// TikTok's counts were used instead (see `ReadingCheck`). Nil means `metrics` is exactly what was entered.
+    var typed: PostMetrics? = nil
+    /// When `ReadingCheck` last changed `metrics` (to TikTok's counts or back), so a recap built earlier shows as outdated.
+    var adjustedAt: Date? = nil
+}
+
+/// Views, likes, comments, shares, and saves as TikTok showed them publicly at `recordedAt`.
+struct PublicReading: Codable, Equatable, Identifiable {
+    var id = UUID()
+    var recordedAt: Date
+    var views: Int
+    var likes: Int?
+    var comments: Int?
+    var shares: Int?
+    var saves: Int?
+
+    init(id: UUID = UUID(), recordedAt: Date, views: Int, likes: Int? = nil, comments: Int? = nil, shares: Int? = nil, saves: Int? = nil) {
+        self.id = id; self.recordedAt = recordedAt; self.views = views
+        self.likes = likes; self.comments = comments; self.shares = shares; self.saves = saves
+    }
+
+    func sameCounts(as m: PostMetrics) -> Bool {
+        views == m.views && likes == m.likes && comments == m.comments && shares == m.shares && saves == m.saves
+    }
+}
+
+/// One caption cue: what was said between `start` and `end`, in seconds from the start of the video.
+struct TranscriptLine: Codable, Equatable {
+    var start: Double
+    var end: Double
+    var text: String
+}
+
+/// A video's spoken words, read from TikTok's auto-generated captions on its public page.
+struct PostTranscript: Codable, Equatable {
+    var lines: [TranscriptLine]
+    /// TikTok's language code, like "eng-US".
+    var language: String?
+    var fetchedAt: Date
+
+    /// The first few seconds: every line that starts within `seconds`, or the first line if none do.
+    func opening(within seconds: Double = 3) -> (text: String, start: Double, end: Double)? {
+        let early = lines.filter { $0.start < seconds }
+        let picked = early.isEmpty ? Array(lines.prefix(1)) : early
+        guard let first = picked.first, let last = picked.last else { return nil }
+        return (picked.map(\.text).joined(separator: " "), first.start, last.end)
+    }
 }
 
 /// Where a post's cover image came from. Shown so sample or placeholder art is never mistaken for the real video.
@@ -379,6 +428,20 @@ struct Post: Codable, Identifiable, Equatable {
     var topic: String? = nil
     var coverFileName: String? = nil
     var coverSource: CoverSource? = nil
+    /// TikTok's auto-captions with timestamps. `nil` means not checked yet; empty `lines` means the video has no captions.
+    var transcript: PostTranscript? = nil
+    /// Public counts read automatically from TikTok, kept apart from `snapshots` so recaps and comparisons
+    /// keep using full readings (which have watch time and followers).
+    var publicReadings: [PublicReading]? = nil
+    /// Last automatic check, even when the counts hadn't changed.
+    var publicCheckedAt: Date? = nil
+    /// The share of viewers still watching at each moment, from TikTok Studio. Private, so never fetched from a link.
+    var retention: RetentionCurve? = nil
+
+    /// When the numbers were last known: a full reading, an automatic check, or a check that found no change.
+    var lastNumbersCheck: Date? {
+        [latestSnapshot?.recordedAt, publicReadings?.last?.recordedAt, publicCheckedAt].compactMap { $0 }.max()
+    }
 
     /// The stored link's video ID, including older posts saved before `videoID` existed.
     var resolvedVideoID: String? { videoID ?? url.flatMap { TikTokLink.parse($0)?.videoID } }
@@ -392,6 +455,7 @@ struct Post: Codable, Identifiable, Equatable {
         guard let recap, let latest = latestSnapshot else { return false }
         if recap.snapshotID != latest.id { return true }
         if let fixed = latest.correctedAt, fixed > recap.computedAt { return true }
+        if let adjusted = latest.adjustedAt, adjusted > recap.computedAt { return true }
         return false
     }
 
@@ -608,13 +672,15 @@ struct QuestAttempt: Codable, Identifiable, Equatable {
 // MARK: - Fuel
 
 enum FuelReason: String, Codable {
-    case postRecorded, questAttempted, comeback
+    case postRecorded, questAttempted, comeback, checkIn, retentionAdded
 
     var title: String {
         switch self {
         case .postRecorded: "New post on your schedule"
         case .questAttempted: "Tried a quest"
         case .comeback: "Came back after an Eclipse"
+        case .checkIn: "Post check-in"
+        case .retentionAdded: "Added retention"
         }
     }
 
@@ -623,8 +689,13 @@ enum FuelReason: String, Codable {
         case .postRecorded: "square.and.arrow.up"
         case .questAttempted: "flag.checkered"
         case .comeback: "arrow.up.forward"
+        case .checkIn: "arrow.triangle.2.circlepath"
+        case .retentionAdded: "chart.line.downtrend.xyaxis"
         }
     }
+
+    /// Fuel for keeping posts up to date, which shares one weekly cap.
+    var isUpkeep: Bool { self == .checkIn || self == .retentionAdded }
 }
 
 struct FuelEvent: Codable, Identifiable, Equatable {
@@ -668,6 +739,10 @@ struct PostloreData: Codable, Equatable {
     /// Demo-only time travel so recaps can be shown without waiting a real day.
     var clockOffset: TimeInterval = 0
     var demoScenario: DemoScenario?
+    /// The weekly target in effect from each week onward. Changing the target or pausing records a new entry
+    /// for the current week, so finished weeks keep the target they were judged against.
+    /// Optional so data saved before streaks existed still decodes.
+    var targetHistory: [WeeklyTargetRecord]? = nil
 
     var activeQuest: Quest? { quests.first { $0.status == .accepted } }
     var totalFuel: Int { fuelEvents.reduce(0) { $0 + $1.amount } }
@@ -679,8 +754,17 @@ struct PostloreData: Codable, Equatable {
     var postsByDate: [Post] { posts.sorted { $0.publishedAt < $1.publishedAt } }
 }
 
+/// One change to the posting target, effective from the start of `weekStart`'s week.
+struct WeeklyTargetRecord: Codable, Equatable {
+    var weekStart: Date
+    var postsPerWeek: Int
+    var isPaused: Bool
+}
+
 struct AppSettings: Codable, Equatable {
     var hasOnboarded = false
     var creatorSetupVersion: Int? = nil
     var mode: DataMode = .personal
+    /// Last applied dashboard filters. Optional so older settings files still decode.
+    var insightFilters: InsightFilters? = nil
 }

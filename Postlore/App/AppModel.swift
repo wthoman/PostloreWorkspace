@@ -50,7 +50,7 @@ enum PostEditMode: String, Hashable {
 
 /// Focused pages inside the You hub.
 enum YouRoute: Hashable {
-    case profile, goals, content, schedule, avatar, notifications, sources, privacy, help, method, glossary
+    case profile, goals, content, schedule, avatar, notifications, sources, privacy, help, method, glossary, activity
 
     var title: String {
         switch self {
@@ -64,6 +64,7 @@ enum YouRoute: Hashable {
         case .privacy: "Privacy"
         case .help, .glossary: "Metric definitions"
         case .method: "How Postlore reads your numbers"
+        case .activity: "Activity stats"
         }
     }
 }
@@ -76,6 +77,8 @@ enum AppSheet: Identifiable, Equatable {
     case quest(UUID)
     case fuel
     case labelPosts
+    case filters
+    case retention(UUID)
 
     var id: String {
         switch self {
@@ -86,6 +89,8 @@ enum AppSheet: Identifiable, Equatable {
         case .quest(let id): "quest-\(id)"
         case .fuel: "fuel"
         case .labelPosts: "label-posts"
+        case .filters: "filters"
+        case .retention(let id): "retention-\(id)"
         }
     }
 }
@@ -104,7 +109,7 @@ final class AppModel {
     var postsPath: [PostRoute] = []
     var journeyPath: [PostRoute] = []
     var youPath: [YouRoute] = []
-    var insightFilters = InsightFilters()
+    private(set) var insightFilters = InsightFilters()
     /// True while a finger is on a chart or slider, so page swipes don't steal the gesture.
     var pagingLocked = false
     var sheet: AppSheet?
@@ -164,7 +169,14 @@ final class AppModel {
         cosmeticUnlocks = CosmeticUnlockService(spendableFuel: personal.totalFuel, lifetimeFuel: personal.totalFuel)
         personal.profile.avatar = AvatarWardrobe.validated(personal.profile.avatar, fuel: personal.totalFuel)
         demo.profile.avatar = AvatarWardrobe.validated(demo.profile.avatar, fuel: demo.totalFuel)
+        insightFilters = settings.insightFilters ?? InsightFilters()
         errorMessage = loadError
+        if store != nil, settings.mode == .demo {
+            // Demo mode was removed from the app. Anyone who left it on returns to their own posts;
+            // personal.json was never touched by demo mode, so nothing personal is lost.
+            settings.mode = .personal
+            do { try store?.save(settings, name: "settings.json") } catch { errorMessage = error.localizedDescription }
+        }
         if store != nil {
             // Remove covers or photos left behind by an add flow that was closed before saving.
             var keep = Set((personal.posts + demo.posts).compactMap(\.coverFileName))
@@ -211,6 +223,35 @@ final class AppModel {
         InsightsEngine.build(data: data, filters: filters, now: now, config: config)
     }
 
+    /// Switches main destination from the tab bar or a shortcut. The page changes directly, never by
+    /// paging through the destinations in between. Choosing the current tab returns it to its top level.
+    func select(_ newTab: AppTab, popToRoot: Bool = false) {
+        if newTab == tab || popToRoot {
+            switch newTab {
+            case .home: homePath = []
+            case .insights: postsPath = []
+            case .journey: journeyPath = []
+            case .you: youPath = []
+            }
+        }
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) { tab = newTab }
+    }
+
+    /// Saves dashboard filters so they're the same next time.
+    func applyFilters(_ filters: InsightFilters) {
+        insightFilters = filters
+        settings.insightFilters = filters
+        persistSettings()
+    }
+
+    func setInsightMetric(_ metric: DashMetric) {
+        var f = insightFilters
+        f.metric = metric
+        applyFilters(f)
+    }
+
     /// The navigation path for the current page is empty, so horizontal swipes can change pages.
     var isAtPageRoot: Bool {
         switch tab {
@@ -253,7 +294,7 @@ final class AppModel {
         mutate { engine, d in engine.refreshRecaps(&d) }
     }
 
-    func completeOnboarding(profile: CreatorProfile, startWithDemo: Bool) {
+    func completeOnboarding(profile: CreatorProfile) {
         let returning = settings.hasOnboarded
         var confirmed = profile
         confirmed.displayName = profile.creatorName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -266,12 +307,8 @@ final class AppModel {
         persistPersonal()
         persistSettings()
         notifications?.syncScheduleReminders(schedule: confirmed.schedule, enabled: confirmed.notifications.scheduleReminders)
-        if startWithDemo {
-            setMode(.demo)
-        } else {
-            tab = .home
-            sheet = nil
-        }
+        tab = .home
+        sheet = nil
         // Existing posts, snapshots, quests and Fuel remain intact.
         if returning { refresh() }
     }
@@ -282,6 +319,9 @@ final class AppModel {
         persistPersonal()
     }
 
+    #if DEBUG
+    /// Development only: switches to the in-memory sample data used by previews and tests.
+    /// There is no user-facing way to reach demo mode.
     func setMode(_ newMode: DataMode) {
         if newMode == .demo && demo.demoScenario == nil {
             demo = DemoDataProvider.makeData(scenario: .fullJourney, basedOn: personal.profile, now: Date())
@@ -292,6 +332,7 @@ final class AppModel {
         persistSettings()
         refresh()
     }
+    #endif
 
     @discardableResult
     func addPost(_ input: PostInput, questTried: Bool?, importedScreenshot: Bool = false) -> Post? {
@@ -311,6 +352,115 @@ final class AppModel {
     /// Posts already tried this session, so a video TikTok won't serve isn't retried on every launch.
     @ObservationIgnored private var coverAttempts: Set<UUID> = []
     @ObservationIgnored private var fillingCovers = false
+    @ObservationIgnored private var transcriptAttempts: Set<UUID> = []
+    @ObservationIgnored private var fillingTranscripts = false
+
+    @ObservationIgnored private var refreshAttempts: [UUID: Date] = [:]
+    @ObservationIgnored private var refreshingCounts = false
+    @ObservationIgnored private var backgroundWork: Task<Void, Never>?
+
+    /// Covers, transcripts, then public counts, in a task the model owns. A view's `.task` would be cancelled
+    /// whenever SwiftUI rebuilds that view, which silently failed every fetch after it.
+    func runBackgroundUpdates() {
+        guard backgroundWork == nil else { return }
+        backgroundWork = Task { [weak self] in
+            guard let self else { return }
+            await self.fillMissingCovers()
+            await self.fillMissingTranscripts()
+            await self.refreshPublicCounts()
+            self.backgroundWork = nil
+        }
+    }
+
+    /// Re-reads public counts for linked posts that are due (see `PublicRefresh`). Runs when the app opens.
+    /// Saves to each post's automatic readings; full readings, recaps, and Fuel are untouched.
+    func refreshPublicCounts() async {
+        guard !refreshingCounts, !isDemo, store != nil else { return }
+        refreshingCounts = true
+        defer { refreshingCounts = false }
+        let started = Date()
+        // A post that failed is left alone for an hour, so a broken link isn't retried on every open.
+        let candidates = personal.posts.filter { p in refreshAttempts[p.id].map { started.timeIntervalSince($0) > 3600 } ?? true }
+        #if DEBUG
+        // `-PLRefreshNow` checks every linked post on this launch, ignoring the schedule, for testing on a device.
+        let force = ProcessInfo.processInfo.arguments.contains("-PLRefreshNow")
+        #else
+        let force = false
+        #endif
+        let targets = force ? candidates.filter { $0.url != nil && $0.resolvedVideoID != nil } : PublicRefresh.due(candidates, now: started)
+        for target in targets {
+            if Task.isCancelled { break }
+            refreshAttempts[target.id] = Date()
+            guard let url = target.url, let link = TikTokLink.parse(url), let id = link.videoID, let canonical = link.canonicalURL,
+                  let preview = try? await TikTokPreviewService.fetch(videoID: id, canonicalURL: canonical),
+                  let stats = preview.publicStats else { continue }
+            guard !isDemo, let post = personal.post(target.id), post.url == url else { continue }
+            mutate { engine, d in engine.recordPublicCounts(post.id, stats, data: &d) }
+            if post.transcript == nil, let t = preview.transcript { setTranscript(post.id, t) }
+        }
+    }
+
+    #if DEBUG
+    func debugRecordPublicCounts(_ id: UUID, _ stats: TikTokPublicStats) {
+        mutate { engine, d in engine.recordPublicCounts(id, stats, data: &d) }
+    }
+    #endif
+
+    func setSkipRate(_ id: UUID, _ skipRate: Double) {
+        var fuel: [FuelEvent] = []
+        mutate { engine, d in fuel = engine.setSkipRate(id, skipRate, data: &d) }
+        showFuel(fuel)
+    }
+
+    func setRetention(_ id: UUID, _ curve: RetentionCurve?) {
+        var fuel: [FuelEvent] = []
+        mutate { engine, d in fuel = engine.setRetention(id, curve, data: &d) }
+        showFuel(fuel)
+    }
+
+    /// Adds to the reward card already showing, so a reading and its skip rate saved together read as one reward.
+    private func showFuel(_ events: [FuelEvent]) {
+        guard !events.isEmpty else { return }
+        fuelReward += events.filter { e in !fuelReward.contains { $0.id == e.id } }
+    }
+
+    /// What a check-in on this post would earn right now.
+    func checkInReady(_ post: Post) -> CheckIns.Ready? { isDemo ? nil : CheckIns.ready(post, now: now, data: data) }
+
+    /// Posts with Fuel waiting for an update, check-ins first, then missing retention. Newest first within each.
+    func postsWaitingForUpdate() -> [(post: Post, checkIn: CheckIns.Ready?, retentionFuel: Int)] {
+        guard !isDemo else { return [] }
+        let left = CheckIns.upkeepLeft(now: now, data: data)
+        guard left > 0 else { return [] }
+        let byNewest = data.posts.sorted { $0.publishedAt > $1.publishedAt }
+        let checkIns = byNewest.compactMap { p in CheckIns.ready(p, now: now, data: data).map { (post: p, checkIn: Optional($0), retentionFuel: 0) } }
+        let retention = byNewest.filter { p in
+            !checkIns.contains { $0.post.id == p.id } && now.timeIntervalSince(p.publishedAt) >= CheckInMilestone.day1.age
+                && CheckIns.retentionFuelLeft(p, data: data) > 0
+        }.map { (post: $0, checkIn: CheckIns.Ready?.none, retentionFuel: min(left, CheckIns.retentionFuelLeft($0, data: data))) }
+        return checkIns + retention
+    }
+
+    func setTranscript(_ id: UUID, _ transcript: PostTranscript) {
+        mutate { engine, d in engine.setTranscript(id, transcript, data: &d) }
+    }
+
+    /// Reads TikTok's captions in the background for linked posts that haven't been checked yet.
+    /// Videos without captions are saved with no lines, so they aren't checked again.
+    func fillMissingTranscripts() async {
+        guard !fillingTranscripts, !isDemo else { return }
+        fillingTranscripts = true
+        defer { fillingTranscripts = false }
+        let targets = personal.posts.filter { $0.transcript == nil && $0.url != nil && !transcriptAttempts.contains($0.id) }.prefix(8)
+        for target in targets {
+            transcriptAttempts.insert(target.id)
+            guard let url = target.url, let link = TikTokLink.parse(url), let id = link.videoID, let canonical = link.canonicalURL,
+                  let found = (try? await TikTokPreviewService.fetch(videoID: id, canonicalURL: canonical))?.transcript else { continue }
+            // Skip if the mode changed, or the post's link changed or it was deleted meanwhile.
+            guard !isDemo, let post = personal.post(target.id), post.url == url, post.transcript == nil else { continue }
+            setTranscript(post.id, found)
+        }
+    }
 
     /// Fetches covers in the background for your posts that have a TikTok link but no cover yet,
     /// for example ones added before covers could be found automatically.
@@ -324,6 +474,9 @@ final class AppModel {
             guard let url = target.url, let link = TikTokLink.parse(url), link.kind == .post else { continue }
             let loader = CoverLoader()
             await loader.load(link)
+            if let found = loader.preview?.transcript, !isDemo, let post = personal.post(target.id), post.url == target.url, post.transcript == nil {
+                setTranscript(post.id, found)
+            }
             guard let name = loader.fileName else { continue }
             // Skip if the mode changed, or the post was edited or deleted meanwhile.
             guard !isDemo, let post = personal.post(target.id), post.coverFileName == nil else { ImageStore.delete(name); continue }
@@ -342,11 +495,15 @@ final class AppModel {
 
     /// Newer lifetime totals for the same video. Adds a reading; never a second post, never Fuel.
     @discardableResult
-    func addReading(_ id: UUID, metrics: PostMetrics, importedScreenshot: Bool = false) -> Bool {
-        var changed = false
-        mutate { engine, d in changed = engine.addReading(id, metrics: metrics, source: isDemo ? .sample : (importedScreenshot ? .screenshot : .manual), data: &d) }
+    func addReading(_ id: UUID, metrics: PostMetrics, importedScreenshot: Bool = false, publicStats: TikTokPublicStats? = nil) -> PostloreEngine.ReadingResult {
+        var result = PostloreEngine.ReadingResult()
+        mutate { engine, d in
+            result = engine.addReading(id, metrics: metrics, source: isDemo ? .sample : (importedScreenshot ? .screenshot : .manual),
+                                       publicStats: isDemo ? nil : publicStats, data: &d)
+        }
         if let p = data.post(id) { scheduleRecapReminder(for: p) }
-        return changed
+        showFuel(result.fuel)
+        return result
     }
 
     @discardableResult
@@ -387,12 +544,86 @@ final class AppModel {
         mutate { engine, d in engine.updateRecap(for: id, data: &d) }
     }
 
+    #if DEBUG
+    /// Rebuilds every "TEMP" test post from its TikTok page alone: real publish date and length, and one reading
+    /// that is exactly TikTok's public counts. Anything typed for those posts is dropped. Returns posts not reached.
+    @discardableResult
+    func debugMakeTempPostsReal() async -> [String] {
+        var missed: [String] = []
+        // Already rebuilt posts are skipped, so an interrupted run picks up where it stopped.
+        for target in personal.posts where target.title.hasPrefix("TEMP") && target.snapshots.contains(where: { $0.source != .publicPage }) {
+            guard let url = target.url, let link = TikTokLink.parse(url), let id = link.videoID, let canonical = link.canonicalURL,
+                  let preview = try? await TikTokPreviewService.fetch(videoID: id, canonicalURL: canonical),
+                  let stats = preview.publicStats, let posted = preview.postedAt else { missed.append(target.title); continue }
+            mutate { _, d in
+                guard let i = d.posts.firstIndex(where: { $0.id == target.id }) else { return }
+                d.posts[i].publishedAt = posted
+                if let dur = preview.durationSeconds, dur > 0 { d.posts[i].durationSeconds = dur }
+                let counts = PostMetrics(views: stats.views, likes: stats.likes, comments: stats.comments, shares: stats.shares, saves: stats.saves)
+                d.posts[i].snapshots = [MetricSnapshot(recordedAt: stats.readAt, metrics: counts, source: .publicPage)]
+                d.posts[i].publicReadings = [PublicReading(stats)]
+                d.posts[i].publicCheckedAt = stats.readAt
+                d.posts[i].retention = nil
+                if d.posts[i].transcript == nil, let t = preview.transcript { d.posts[i].transcript = t }
+            }
+        }
+        return missed
+    }
+
+    /// Removes Fuel earned by "TEMP" test posts (including deleted ones) and clears the format and topic labels on
+    /// them. Fuel that was never spent comes off the cosmetic balance too.
+    func debugCleanupTempPosts() {
+        let tempIDs = Set(personal.posts.filter { $0.title.hasPrefix("TEMP") }.map(\.id))
+        let removed = personal.fuelEvents.filter { $0.note.contains("TEMP") || ($0.postID.map(tempIDs.contains) ?? false) }
+        let amount = removed.reduce(0) { $0 + $1.amount }
+        cosmeticUnlocks = CosmeticUnlockService(spendableFuel: max(0, cosmeticUnlocks.spendableFuel - amount),
+                                                lifetimeFuel: max(0, cosmeticUnlocks.lifetimeFuel - amount))
+        mutate { _, d in
+            d.fuelEvents.removeAll { e in removed.contains { $0.id == e.id } }
+            for i in d.posts.indices where tempIDs.contains(d.posts[i].id) {
+                d.posts[i].format = nil
+                d.posts[i].topic = nil
+            }
+        }
+    }
+
+    /// Clears TikTok Studio-only numbers (watch time, completion, follows, play time, clicks, sales, traffic) from
+    /// posts whose title starts with "TEMP", for test posts on videos from someone else's account.
+    func debugClearStudioNumbersOnTempPosts() {
+        mutate { _, d in
+            for i in d.posts.indices where d.posts[i].title.hasPrefix("TEMP") {
+                for j in d.posts[i].snapshots.indices {
+                    func strip(_ m: inout PostMetrics) {
+                        m.averageWatchSeconds = nil; m.completionRate = nil; m.followersGained = nil; m.totalPlaySeconds = nil
+                        m.linkClicks = nil; m.attributedSales = nil; m.trafficSourcePercentages = nil
+                    }
+                    strip(&d.posts[i].snapshots[j].metrics)
+                    if d.posts[i].snapshots[j].typed != nil { strip(&d.posts[i].snapshots[j].typed!) }
+                }
+            }
+        }
+    }
+    #endif
+
+    /// Updates outdated recaps (or every recap with `all`), oldest post first so each one is judged against
+    /// already-updated history.
+    func updateRecaps(all: Bool = false) {
+        mutate { engine, d in
+            for p in d.postsByDate where p.recap != nil && (all || p.recapIsOutdated) { engine.updateRecap(for: p.id, data: &d) }
+        }
+    }
+
     func acceptQuest(_ id: UUID) {
         mutate { engine, d in engine.acceptQuest(id, data: &d) }
     }
 
     func updateProfile(_ change: (inout CreatorProfile) -> Void) {
-        mutate { _, d in change(&d.profile) }
+        let now = self.now
+        mutate { _, d in
+            let old = d.profile.schedule
+            change(&d.profile)
+            JourneyService.recordScheduleChange(from: old, to: d.profile.schedule, now: now, data: &d)
+        }
         if !isDemo { notifications?.syncScheduleReminders(schedule: personal.profile.schedule, enabled: personal.profile.notifications.scheduleReminders) }
     }
 
@@ -428,22 +659,6 @@ final class AppModel {
         inv.unequip(category: category, id: id)
         cosmeticInventory = inv
         persistData()
-    }
-
-    // MARK: Demo tools
-
-    /// Moves demo time forward a day so pending recaps open without waiting.
-    func skipAheadOneDay() {
-        guard isDemo else { return }
-        demo.clockOffset += 24 * 3600
-        refresh()
-    }
-
-    func resetDemo(_ scenario: DemoScenario) {
-        demo = DemoDataProvider.makeData(scenario: scenario, basedOn: personal.profile, now: Date())
-        demo.profile.avatar = AvatarWardrobe.validated(demo.profile.avatar, fuel: demo.totalFuel)
-        homePath = []; postsPath = []; journeyPath = []
-        do { try store?.save(demo, name: "demo.json") } catch { errorMessage = error.localizedDescription }
     }
 
     /// Removes the creator's posts, quests, and Fuel. Preferences stay so they don't redo setup.
@@ -494,15 +709,26 @@ final class AppModel {
 
     /// Deep link from a notification tap.
     func openPost(_ id: UUID, mode: DataMode) {
-        guard settings.hasOnboarded else { return }
-        if mode != settings.mode { setMode(mode) }
-        guard data.post(id) != nil else { return }
+        guard settings.hasOnboarded, mode == .personal, !isDemo, data.post(id) != nil else { return }
         sheet = nil
-        tab = .insights
+        select(.insights)
         postsPath = [.post(id)]
     }
 
     // MARK: Previews
+
+    /// The demo journey as if it were your own posts (personal mode, nothing saved), so check-ins can be shown.
+    static func personalPreview() -> AppModel {
+        let m = preview(.fullJourney)
+        var d = m.demo
+        for i in d.posts.indices {
+            d.posts[i].source = .manual
+            for j in d.posts[i].snapshots.indices { d.posts[i].snapshots[j].source = .manual }
+        }
+        m.personal = d
+        m.settings.mode = .personal
+        return m
+    }
 
     static func preview(_ scenario: DemoScenario? = .fullJourney, onboarded: Bool = true) -> AppModel {
         let m = AppModel(store: nil, notifications: nil)

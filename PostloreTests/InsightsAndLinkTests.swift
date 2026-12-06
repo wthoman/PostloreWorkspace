@@ -51,6 +51,52 @@ struct TikTokLinkTests {
         #expect(p.authorHandle == "me")
     }
 
+    @Test func readsPublicCountsCreatorAndHashtags() throws {
+        // Shape matches TikTok's public page as of December 2026; statsV2 (exact strings) wins over stats.
+        let html = #"""
+        <script id="__UNIVERSAL_DATA_FOR_REHYDRATION__">{"__DEFAULT_SCOPE__":{"webapp.video-detail":{"itemInfo":{"itemStruct":{"id":"7300000000000000000","desc":"Batwing top #thriftflip #sewing","author":{"uniqueId":"i_thriftflip","nickname":"I-ThriftFlip "},"authorStats":{"followerCount":586700},"stats":{"playCount":189200,"diggCount":26600,"commentCount":50,"shareCount":533,"collectCount":6332},"statsV2":{"playCount":"189234","diggCount":"26612"},"textExtra":[{"hashtagName":"thriftflip"},{"hashtagName":"sewing"},{"hashtagName":"ThriftFlip"}],"video":{"duration":60,"cover":"https://p16.tiktokcdn.com/c.jpg"}}}}}}</script>
+        """#
+        let readAt = Date(timeIntervalSince1970: 1_800_000_000)
+        let p = try #require(TikTokPreviewService.parsePage(html, videoID: "7300000000000000000", readAt: readAt))
+        let s = try #require(p.publicStats)
+        #expect(s == TikTokPublicStats(views: 189_234, likes: 26_612, comments: 50, shares: 533, saves: 6_332, readAt: readAt))
+        #expect(p.authorName == "I-ThriftFlip")
+        #expect(p.authorHandle == "i_thriftflip")
+        #expect(p.authorFollowers == 586_700)
+        #expect(p.hashtags == ["thriftflip", "sewing"])
+        #expect(p.matchingTopic(in: ["Styling", "Thrift flips"]) == "Thrift flips")
+        #expect(p.matchingTopic(in: ["Closet"]) == nil)
+        #expect(!s.looksRounded)
+        #expect(TikTokPublicStats(views: 7_400_000, likes: 1_000_000, readAt: readAt).looksRounded)
+        #expect(TikTokPublicStats(views: 189_200, likes: 26_600, comments: 50, readAt: readAt).looksRounded)
+        #expect(!TikTokPublicStats(views: 9_800, likes: 700, readAt: readAt).looksRounded)
+    }
+
+    @Test func missingViewsMeansNoPublicCounts() throws {
+        let html = #"""
+        <script id="__UNIVERSAL_DATA_FOR_REHYDRATION__">{"a":{"id":"7300000000000000000","stats":{"diggCount":10},"video":{"cover":"https://p16.tiktokcdn.com/c.jpg"}}}</script>
+        """#
+        let p = try #require(TikTokPreviewService.parsePage(html, videoID: "7300000000000000000"))
+        #expect(p.publicStats == nil)
+        #expect(p.hashtags.isEmpty)
+    }
+
+    @Test func publicCountsOnlyFillBlankFieldsAndLeavePrivateOnesAlone() {
+        let stats = TikTokPublicStats(views: 1_000, likes: 80, comments: nil, shares: 5, saves: 12, readAt: Date())
+        var f = MetricFields()
+        f.completion = "41"
+        let filled = f.applyPublic(stats)
+        #expect(filled)
+        #expect([f.views, f.likes, f.comments, f.shares, f.saves] == ["1000", "80", "", "5", "12"])
+        #expect(f.completion == "41")
+
+        var typed = MetricFields()
+        typed.views = "900"
+        let filledTyped = typed.applyPublic(stats)
+        #expect(!filledTyped)
+        #expect(typed.views == "900" && typed.likes.isEmpty)
+    }
+
     @Test func pageParsingIgnoresOtherVideosAndFallsBackToOGImage() throws {
         let html = #"""
         <meta property="og:image" content="https://example.tiktokcdn.com/og.jpg?a=1&amp;b=2">
@@ -137,7 +183,7 @@ struct ReadingTests {
                       durationSeconds: 20, metrics: PostMetrics(views: 1_000)), source: .manual, questTried: nil, to: &d)
         let fuelBefore = d.totalFuel
         let engine = PostloreEngine(clock: FixedClock(now: t0))
-        #expect(engine.addReading(r.post.id, metrics: PostMetrics(views: 3_000), source: .manual, data: &d))
+        #expect(engine.addReading(r.post.id, metrics: PostMetrics(views: 3_000), source: .manual, data: &d).added)
         #expect(d.posts.count == 1)
         #expect(d.post(r.post.id)?.snapshots.count == 2)
         let latest = try #require(d.post(r.post.id)?.latestSnapshot)
@@ -160,5 +206,137 @@ struct ReadingTests {
         #expect(decoded.videoID == nil)
         #expect(decoded.resolvedVideoID == "7300000000000000000")
         #expect(decoded.needsLink == false)
+    }
+}
+
+struct TranscriptTests {
+    @Test func parsesTikTokCaptionsWithTimestamps() {
+        let vtt = "WEBVTT\n\n\n00:00:00.100 --> 00:00:01.500\nThrift flip haul!\n\n00:00:01.501 --> 00:00:04.881 align:start\nLet me show you <c>what</c> I got\nand what I&#39;m gonna do.\n\n01:02.000 --> 01:03.250\nBye &amp; thanks\n"
+        let lines = TikTokPreviewService.parseWebVTT(vtt)
+        #expect(lines == [
+            TranscriptLine(start: 0.1, end: 1.5, text: "Thrift flip haul!"),
+            TranscriptLine(start: 1.501, end: 4.881, text: "Let me show you what I got and what I'm gonna do."),
+            TranscriptLine(start: 62, end: 63.25, text: "Bye & thanks"),
+        ])
+        #expect(TikTokPreviewService.parseWebVTT("WEBVTT\n\nnot a cue").isEmpty)
+    }
+
+    @Test func openingIsTheFirstThreeSecondsOrTheFirstLine() throws {
+        let t = PostTranscript(lines: [
+            TranscriptLine(start: 0.1, end: 1.5, text: "Thrift flip haul!"),
+            TranscriptLine(start: 1.5, end: 4.8, text: "Let me show you."),
+            TranscriptLine(start: 4.9, end: 6, text: "Later line."),
+        ], language: "eng-US", fetchedAt: t0)
+        let o = try #require(t.opening())
+        #expect(o.text == "Thrift flip haul! Let me show you.")
+        #expect(o.start == 0.1 && o.end == 4.8)
+        let late = PostTranscript(lines: [TranscriptLine(start: 5, end: 7, text: "Starts late.")], language: nil, fetchedAt: t0)
+        #expect(late.opening()?.text == "Starts late.")
+        #expect(PostTranscript(lines: [], language: nil, fetchedAt: t0).opening() == nil)
+    }
+
+    @Test func videoWithoutCaptionsIsRememberedAsChecked() async {
+        let t = await TikTokPreviewService.transcript(from: [], now: t0)
+        #expect(t == PostTranscript(lines: [], language: nil, fetchedAt: t0))
+    }
+
+    @Test func readsCaptionTracksFromThePage() throws {
+        let html = #"""
+        <script id="__UNIVERSAL_DATA_FOR_REHYDRATION__">{"a":{"id":"7300000000000000000","video":{"cover":"https://p16.tiktokcdn.com/c.jpg","subtitleInfos":[{"Url":"https://v16m-webapp.tiktokcdn-us.com/x/caption.vtt","LanguageCodeName":"eng-US","Source":"ASR","Format":"webvtt"},{"Url":"http://insecure.example/x.vtt","Source":"MT"}]}}}</script>
+        """#
+        let p = try #require(TikTokPreviewService.parsePage(html, videoID: "7300000000000000000"))
+        #expect(p.captionTracks == [TikTokCaptionTrack(url: URL(string: "https://v16m-webapp.tiktokcdn-us.com/x/caption.vtt")!,
+                                                       language: "eng-US", source: "ASR", format: "webvtt")])
+    }
+
+    @Test func transcriptIsSavedAndClearedWhenTheLinkChanges() throws {
+        var d = PostloreData()
+        let transcript = PostTranscript(lines: [TranscriptLine(start: 0, end: 1, text: "Hi")], language: "eng-US", fetchedAt: t0)
+        let engine = PostloreEngine(clock: FixedClock(now: t0))
+        let r = engine.addPost(PostInput(title: "Video", publishedAt: t0 - 2 * day, url: "https://www.tiktok.com/@me/video/7300000000000000000",
+                                         durationSeconds: 20, metrics: PostMetrics(views: 1_000), transcript: transcript),
+                               source: .manual, questTried: nil, to: &d)
+        #expect(d.post(r.post.id)?.transcript == transcript)
+
+        // Old saved posts without a transcript still decode.
+        var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(d.post(r.post.id)!)) as! [String: Any]
+        json.removeValue(forKey: "transcript")
+        let decoded = try JSONDecoder().decode(Post.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(decoded.transcript == nil)
+
+        var details = PostDetails(try #require(d.post(r.post.id)))
+        details.title = "Renamed"
+        engine.updateDetails(r.post.id, with: details, data: &d)
+        #expect(d.post(r.post.id)?.transcript == transcript)
+        details.url = "https://www.tiktok.com/@me/video/7300000000000000001"
+        engine.updateDetails(r.post.id, with: details, data: &d)
+        #expect(d.post(r.post.id)?.transcript == nil)
+    }
+}
+
+struct PublicRefreshTests {
+    private let hour: TimeInterval = 3600
+
+    private func linkedPost(_ title: String, published: Date, readAt: Date, views: Int = 1_000, id: String) -> Post {
+        Post(title: title, publishedAt: published, url: "https://www.tiktok.com/@me/video/\(id)", durationSeconds: 20,
+             snapshots: [MetricSnapshot(recordedAt: readAt, metrics: PostMetrics(views: views, likes: 50), source: .manual)],
+             source: .manual, createdAt: readAt, fingerprint: "tt:\(id)")
+    }
+
+    @Test func olderPostsAreCheckedLessOftenButNeverStop() {
+        #expect(PublicRefresh.interval(forAge: 10 * hour) == 3 * hour)
+        #expect(PublicRefresh.interval(forAge: 3 * day) == 6 * hour)
+        #expect(PublicRefresh.interval(forAge: 10 * day) == day)
+        #expect(PublicRefresh.interval(forAge: 45 * day) == 3 * day)
+        #expect(PublicRefresh.interval(forAge: 400 * day) == 7 * day)
+    }
+
+    @Test func duePostsAreMostOverdueFirstAndLimited() {
+        let fresh = linkedPost("Fresh", published: t0 - 20 * hour, readAt: t0 - 4 * hour, id: "7300000000000000001")   // 4h / 3h
+        let checked = linkedPost("Just read", published: t0 - 3 * day, readAt: t0 - 1 * hour, id: "7300000000000000002") // 1h / 6h: not due
+        let old = linkedPost("Old", published: t0 - 200 * day, readAt: t0 - 30 * day, id: "7300000000000000003")      // 30d / 7d
+        var noLink = linkedPost("No link", published: t0 - 200 * day, readAt: t0 - 30 * day, id: "7300000000000000004")
+        noLink.url = nil
+        let due = PublicRefresh.due([fresh, checked, old, noLink], now: t0)
+        #expect(due.map(\.title) == ["Old", "Fresh"])
+        #expect(PublicRefresh.due([fresh, checked, old], now: t0, limit: 1).map(\.title) == ["Old"])
+        var quiet = old
+        quiet.publicCheckedAt = t0 - day   // checked yesterday with no change: not due for a week
+        #expect(PublicRefresh.due([quiet], now: t0).isEmpty)
+    }
+
+    @Test func automaticChecksOnlyAddReadingsWhenCountsChange() throws {
+        var d = PostloreData()
+        let post = linkedPost("Video", published: t0 - 3 * day, readAt: t0 - 2 * day, id: "7300000000000000005")
+        d.posts = [post]
+        let engine = PostloreEngine(clock: FixedClock(now: t0))
+        let fuel = d.totalFuel
+        // Same counts as the full reading: just marks the check.
+        #expect(!engine.recordPublicCounts(post.id, TikTokPublicStats(views: 1_000, likes: 50, readAt: t0 - day), data: &d))
+        #expect(d.post(post.id)?.publicReadings == nil)
+        #expect(d.post(post.id)?.publicCheckedAt == t0 - day)
+        // New counts add a reading; full readings and recaps stay as they were.
+        #expect(engine.recordPublicCounts(post.id, TikTokPublicStats(views: 1_800, likes: 70, readAt: t0), data: &d))
+        #expect(d.post(post.id)?.publicReadings?.map(\.views) == [1_800])
+        #expect(d.post(post.id)?.snapshots.count == 1)
+        #expect(d.post(post.id)?.recapIsOutdated == false)
+        #expect(!engine.recordPublicCounts(post.id, TikTokPublicStats(views: 1_800, likes: 70, readAt: t0 + hour), data: &d))
+        #expect(d.post(post.id)?.publicReadings?.count == 1)
+        #expect(d.totalFuel == fuel)
+
+        // A different video clears the automatic history.
+        var details = PostDetails(try #require(d.post(post.id)))
+        details.url = "https://www.tiktok.com/@me/video/7300000000000000006"
+        engine.updateDetails(post.id, with: details, data: &d)
+        #expect(d.post(post.id)?.publicReadings == nil && d.post(post.id)?.publicCheckedAt == nil)
+    }
+
+    @Test func postsSavedBeforeAutomaticChecksStillLoad() throws {
+        let post = linkedPost("Video", published: t0 - 3 * day, readAt: t0 - 2 * day, id: "7300000000000000007")
+        var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(post)) as! [String: Any]
+        json.removeValue(forKey: "publicReadings"); json.removeValue(forKey: "publicCheckedAt")
+        let decoded = try JSONDecoder().decode(Post.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(decoded.publicReadings == nil)
+        #expect(decoded.lastNumbersCheck == t0 - 2 * day)
     }
 }

@@ -124,3 +124,140 @@ enum JourneyService {
         return posts.filter { interval.contains($0.publishedAt) }.count
     }
 }
+
+// MARK: - Weekly momentum
+
+/// How a calendar week went against the target in effect for it.
+enum WeekState: Equatable {
+    /// Reached the target.
+    case met
+    /// A finished week below its target.
+    case missed
+    /// The current week, not at the target yet. Never counted as missed.
+    case inProgress
+    /// The schedule was paused and the target wasn't reached. Neither extends nor breaks a streak.
+    case paused
+    /// Before the creator's first post. Not part of their history.
+    case beforeStart
+}
+
+/// One Monday-to-Sunday week in the creator's time zone.
+struct WeekRecord: Identifiable, Equatable {
+    let start: Date
+    let posts: Int
+    let target: Int
+    let paused: Bool
+    let isCurrent: Bool
+    let beforeStart: Bool
+    /// Posts published on each day, Monday first. Several posts on one day stay on that day.
+    let dayCounts: [Int]
+    var id: Date { start }
+
+    var state: WeekState {
+        if posts >= target && posts > 0 { return .met }
+        if beforeStart { return .beforeStart }
+        if paused { return .paused }
+        return isCurrent ? .inProgress : .missed
+    }
+
+    var activeDays: Int { dayCounts.filter { $0 > 0 }.count }
+    var remaining: Int { max(0, target - posts) }
+}
+
+struct StreakSummary: Equatable {
+    /// Consecutive weeks meeting the target, ending with the current week if it's already met,
+    /// otherwise with the last finished week. Paused weeks are skipped.
+    let current: Int
+    let best: Int
+    /// Finished (or already met) weeks that met their target among the recent window.
+    let recentMet: Int
+    /// Weeks in the recent window that count: excludes paused, before-start, and an unfinished current week.
+    let recentEligible: Int
+}
+
+extension JourneyService {
+
+    /// The target and paused flag for a week. The current week always uses the live schedule; finished weeks
+    /// use the last recorded change effective at their start, so a new target never rewrites history.
+    static func target(forWeekStarting start: Date, isCurrent: Bool, data: PostloreData) -> (target: Int, paused: Bool) {
+        let s = data.profile.schedule
+        if isCurrent { return (max(1, s.postsPerWeek), s.isPaused) }
+        let history = (data.targetHistory ?? []).sorted { $0.weekStart < $1.weekStart }
+        if let r = history.last(where: { $0.weekStart <= start }) { return (max(1, r.postsPerWeek), r.isPaused) }
+        return (max(1, s.postsPerWeek), s.isPaused)
+    }
+
+    /// Records a schedule change so earlier weeks keep the target they had. Call with the schedule
+    /// before and after the change; does nothing when neither the target nor the paused state changed.
+    static func recordScheduleChange(from old: PostingSchedule, to new: PostingSchedule, now: Date, data: inout PostloreData) {
+        guard old.postsPerWeek != new.postsPerWeek || old.isPaused != new.isPaused else { return }
+        let cal = new.calendar
+        guard let week = cal.dateInterval(of: .weekOfYear, for: now)?.start else { return }
+        var history = data.targetHistory ?? []
+        if history.isEmpty {
+            // Everything before this change was judged against the old schedule.
+            history.append(WeeklyTargetRecord(weekStart: .distantPast, postsPerWeek: old.postsPerWeek, isPaused: old.isPaused))
+        }
+        history.removeAll { $0.weekStart == week }
+        history.append(WeeklyTargetRecord(weekStart: week, postsPerWeek: new.postsPerWeek, isPaused: new.isPaused))
+        data.targetHistory = history
+    }
+
+    /// The last `count` weeks, oldest first, ending with the current week.
+    static func weeks(_ data: PostloreData, now: Date, count: Int = 8) -> [WeekRecord] {
+        let cal = data.profile.schedule.calendar
+        let posts = publishedPosts(data, now: now)
+        let firstWeek = posts.first.flatMap { cal.dateInterval(of: .weekOfYear, for: $0.publishedAt)?.start }
+        guard let currentStart = cal.dateInterval(of: .weekOfYear, for: now)?.start else { return [] }
+        return (0..<max(1, count)).reversed().compactMap { back -> WeekRecord? in
+            guard let start = cal.date(byAdding: .weekOfYear, value: -back, to: currentStart),
+                  let interval = cal.dateInterval(of: .weekOfYear, for: start) else { return nil }
+            var days = Array(repeating: 0, count: 7)
+            var n = 0
+            for p in posts where interval.contains(p.publishedAt) {
+                n += 1
+                days[mondayIndex(p.publishedAt, calendar: cal)] += 1
+            }
+            let isCurrent = back == 0
+            let t = target(forWeekStarting: interval.start, isCurrent: isCurrent, data: data)
+            return WeekRecord(start: interval.start, posts: n, target: t.target, paused: t.paused, isCurrent: isCurrent,
+                              beforeStart: firstWeek.map { interval.start < $0 } ?? true, dayCounts: days)
+        }
+    }
+
+    static func currentWeek(_ data: PostloreData, now: Date) -> WeekRecord? { weeks(data, now: now, count: 1).last }
+
+    static func streak(_ data: PostloreData, now: Date, recentWindow: Int = 8) -> StreakSummary {
+        let cal = data.profile.schedule.calendar
+        let posts = publishedPosts(data, now: now)
+        guard let first = posts.first,
+              let firstStart = cal.dateInterval(of: .weekOfYear, for: first.publishedAt)?.start,
+              let currentStart = cal.dateInterval(of: .weekOfYear, for: now)?.start else {
+            return StreakSummary(current: 0, best: 0, recentMet: 0, recentEligible: 0)
+        }
+        let span = (cal.dateComponents([.weekOfYear], from: firstStart, to: currentStart).weekOfYear ?? 0) + 1
+        let all = weeks(data, now: now, count: max(1, span))
+
+        var best = 0, run = 0
+        for w in all {
+            switch w.state {
+            case .met: run += 1; best = max(best, run)
+            case .missed: run = 0
+            case .paused, .inProgress, .beforeStart: continue
+            }
+        }
+        var current = 0
+        for w in all.reversed() {
+            if w.state == .met { current += 1; continue }
+            if w.state == .missed || w.state == .beforeStart { break }
+            // paused or unfinished current week: skip without breaking
+        }
+        let recent = all.suffix(recentWindow).filter { $0.state == .met || $0.state == .missed }
+        return StreakSummary(current: current, best: best, recentMet: recent.filter { $0.state == .met }.count, recentEligible: recent.count)
+    }
+
+    /// Monday = 0 … Sunday = 6, in the given calendar's time zone.
+    static func mondayIndex(_ date: Date, calendar: Calendar) -> Int {
+        (calendar.component(.weekday, from: date) + 5) % 7
+    }
+}

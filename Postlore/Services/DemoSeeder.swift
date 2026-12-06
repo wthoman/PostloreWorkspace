@@ -67,8 +67,25 @@ enum DemoSeeder {
                 PostloreEngine(config: config, clock: FixedClock(now: entered.addingTimeInterval(3600))).acceptQuest(qid, data: &data)
             }
         }
+        if scenario == .fullJourney { addLaterReadings(to: &data, now: now, config: config) }
         PostloreEngine(config: config, clock: FixedClock(now: now)).refreshRecaps(&data)
         return data
+    }
+
+    /// The breakout post gets a few later readings, the way a creator would check back on a hit,
+    /// so growth over time has real observations to show. Its recap keeps its original reading.
+    private static func addLaterReadings(to data: inout PostloreData, now: Date, config: PostloreConfig) {
+        guard let post = data.posts.first(where: { $0.title == "Wedding guest dress flip" }), let base = post.latestMetrics else { return }
+        for (days, growth) in [(3.0, 2.1), (6.0, 2.9), (11.0, 3.2)] {
+            let at = post.publishedAt.addingTimeInterval(days * 86_400)
+            guard at < now else { continue }
+            func grow(_ v: Int?) -> Int? { v.map { Int((Double($0) * growth).rounded()) } }
+            var m = base
+            m.views = Int((Double(base.views) * growth).rounded())
+            m.likes = grow(base.likes); m.comments = grow(base.comments); m.shares = grow(base.shares)
+            m.saves = grow(base.saves); m.followersGained = grow(base.followersGained)
+            PostloreEngine(config: config, clock: FixedClock(now: at)).addReading(post.id, metrics: m, source: .sample, data: &data)
+        }
     }
 
     static func input(for s: Spec, published: Date) -> PostInput {

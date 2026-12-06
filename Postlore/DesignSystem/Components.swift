@@ -329,19 +329,26 @@ struct IconSquare: View {
     }
 }
 
-/// Change chip: lime when up, pink when down. Text only, no arrows.
+/// Change indicator: quiet green when up, pink when down, grey when too small to call.
 struct DeltaChip: View {
     let text: String
     var up: Bool
+    var neutral = false
     var body: some View {
-        Text(text)
-            .font(.system(.caption, design: .rounded, weight: .heavy))
-            .monospacedDigit()
-            .foregroundStyle(PL.ink)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 3)
-            .chunk(up ? .lime : .pink, radius: 10, lip: 2)
-            .accessibilityLabel("\(up ? "Up" : "Down") \(text)")
+        HStack(spacing: 2) {
+            if !neutral {
+                Image(systemName: up ? "arrow.up.right" : "arrow.down.right").font(.system(size: 9, weight: .black))
+            }
+            Text(text).monospacedDigit()
+        }
+        .font(.system(.caption, design: .rounded, weight: .heavy))
+        .foregroundStyle(neutral ? PL.inkSoft : (up ? PL.up : PL.down))
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2)
+        .background(Capsule().fill(neutral ? PL.lavenderSoft : (up ? PL.upSoft : PL.downSoft)))
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(neutral ? text : "\(up ? "Up" : "Down") \(text)")
     }
 }
 
@@ -444,18 +451,6 @@ struct BoltMark: View {
             ctx.fill(p, with: .color(color))
         }
         .accessibilityHidden(true)
-    }
-}
-
-struct DemoBadge: View {
-    var body: some View {
-        Text("Demo")
-            .font(.system(.caption, design: .rounded, weight: .heavy))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .chunk(.violet, radius: 10, lip: 2)
-            .accessibilityLabel("Showing demo data")
     }
 }
 

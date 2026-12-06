@@ -176,6 +176,53 @@ struct TikTokPreview: Equatable {
     /// From the public video page, when TikTok includes it.
     var durationSeconds: Int?
     var postedAt: Date?
+    /// Public counts from the video page. Lifetime totals at the moment they were read.
+    var publicStats: TikTokPublicStats? = nil
+    var authorFollowers: Int? = nil
+    /// Hashtags in the caption, without the #.
+    var hashtags: [String] = []
+    /// Caption files listed on the public page. Their links are signed and expire, so they're read right away.
+    var captionTracks: [TikTokCaptionTrack] = []
+    /// Set when the public page was read: the parsed captions, or no lines when the video has none.
+    var transcript: PostTranscript? = nil
+}
+
+struct TikTokCaptionTrack: Equatable {
+    var url: URL
+    /// Like "eng-US".
+    var language: String?
+    /// "ASR" for captions made from the video's own speech; translations use other sources.
+    var source: String?
+    var format: String?
+}
+
+extension TikTokPreview {
+    /// The creator's topic that one of this video's hashtags names, ignoring case, spaces, and a trailing "s".
+    func matchingTopic(in topics: [String]) -> String? {
+        func key(_ s: String) -> String {
+            let k = s.lowercased().filter { $0.isLetter || $0.isNumber }
+            return k.count > 3 && k.hasSuffix("s") ? String(k.dropLast()) : k
+        }
+        let tags = Set(hashtags.map(key))
+        return topics.first { tags.contains(key($0)) }
+    }
+}
+
+/// The counts anyone can see on a TikTok video. Watch time, completion, followers gained,
+/// traffic sources, and sales are never public.
+struct TikTokPublicStats: Equatable {
+    var views: Int
+    var likes: Int?
+    var comments: Int?
+    var shares: Int?
+    var saves: Int?
+    var readAt: Date
+
+    /// TikTok's page often rounds counts over 10K the way it displays them (189.2K arrives as 189200,
+    /// 7.4M as 7400000). True when any count looks rounded that way.
+    var looksRounded: Bool {
+        [views, likes, comments, shares, saves].compactMap { $0 }.contains { $0 >= 10_000 && $0 % 100 == 0 }
+    }
 }
 
 enum TikTokPreviewError: LocalizedError, Equatable {
@@ -192,12 +239,13 @@ enum TikTokPreviewError: LocalizedError, Equatable {
     }
 }
 
-/// Public previews only: a link never unlocks watch time, retention, followers, or sales.
+/// Public previews only: a link never unlocks watch time, retention, followers gained, or sales.
 ///
 /// The cover is looked for in three places, in order:
 /// 1. TikTok's documented oEmbed endpoint (developers.tiktok.com/doc/embed-videos). It currently returns
 ///    the title and author but no thumbnail.
-/// 2. The public video page, which carries the cover, caption, length, and post time in its page data.
+/// 2. The public video page, which carries the cover, caption, length, post time, public counts
+///    (views, likes, comments, shares, saves), creator name, and hashtags in its page data.
 ///    This is the same page anyone sees without signing in. It isn't a documented API, so it can change.
 /// 3. TikTok's embed player, rendered off screen. Postlore reads the player's poster image, or takes a
 ///    snapshot of the first frame when no poster is exposed.
@@ -228,8 +276,14 @@ enum TikTokPreviewService {
             preview.thumbnailURL = preview.thumbnailURL ?? page.thumbnailURL
             preview.title = preview.title ?? page.title
             preview.authorHandle = preview.authorHandle ?? page.authorHandle
+            preview.authorName = preview.authorName ?? page.authorName
             preview.durationSeconds = page.durationSeconds
             preview.postedAt = page.postedAt
+            preview.publicStats = page.publicStats
+            preview.authorFollowers = page.authorFollowers
+            preview.hashtags = page.hashtags
+            preview.captionTracks = page.captionTracks
+            preview.transcript = await transcript(from: page.captionTracks)
             return preview
         }
         if let oembedError { throw oembedError }
@@ -280,7 +334,7 @@ enum TikTokPreviewService {
 
     /// Finds the post matching `videoID` in the page's JSON and reads its cover. Falls back to the page's
     /// `og:image` when the JSON layout changes.
-    static func parsePage(_ html: String, videoID: String) -> TikTokPreview? {
+    static func parsePage(_ html: String, videoID: String, readAt: Date = Date()) -> TikTokPreview? {
         var result = TikTokPreview(videoID: videoID)
         if let json = scriptJSON(html, id: "__UNIVERSAL_DATA_FOR_REHYDRATION__") ?? scriptJSON(html, id: "SIGI_STATE"),
            let item = findItem(json, videoID: videoID) {
@@ -300,12 +354,101 @@ enum TikTokPreviewService {
             else if let d = video?["duration"] as? Double, d > 0 { result.durationSeconds = Int(d.rounded()) }
             let created = (item["createTime"] as? String).flatMap(Double.init) ?? (item["createTime"] as? Double)
             if let created, created > 0 { result.postedAt = Date(timeIntervalSince1970: created) }
-            result.authorHandle = (item["author"] as? [String: Any])?["uniqueId"] as? String
+            let author = item["author"] as? [String: Any]
+            result.authorHandle = author?["uniqueId"] as? String
+            if let nick = (author?["nickname"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !nick.isEmpty { result.authorName = nick }
+            result.publicStats = publicStats(item, readAt: readAt)
+            let authorStats = (item["authorStatsV2"] as? [String: Any]) ?? (item["authorStats"] as? [String: Any])
+            result.authorFollowers = authorStats.flatMap { count($0["followerCount"]) }
+            var tags: [String] = []
+            for entry in (item["textExtra"] as? [[String: Any]]) ?? [] {
+                if let tag = (entry["hashtagName"] as? String)?.trimmingCharacters(in: .whitespaces), !tag.isEmpty,
+                   !tags.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) { tags.append(tag) }
+            }
+            if tags.isEmpty {
+                tags = ((item["challenges"] as? [[String: Any]]) ?? []).compactMap { ($0["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } }
+            }
+            result.hashtags = tags
+            result.captionTracks = ((video?["subtitleInfos"] as? [[String: Any]]) ?? []).compactMap { info in
+                guard let raw = info["Url"] as? String, let url = httpsURL(raw) else { return nil }
+                return TikTokCaptionTrack(url: url, language: info["LanguageCodeName"] as? String,
+                                          source: info["Source"] as? String, format: (info["Format"] as? String)?.lowercased())
+            }
         }
         if result.thumbnailURL == nil, let og = metaContent(html, property: "og:image") {
             result.thumbnailURL = httpsURL(og)
         }
         return result.thumbnailURL == nil && result.title == nil ? nil : result
+    }
+
+    /// Downloads the best caption track: TikTok's captions of the video's own speech (ASR) before translations.
+    /// No tracks means the video has no captions, saved as an empty transcript so it isn't checked again.
+    /// Returns nil when a track exists but couldn't be read, so it's tried again later.
+    static func transcript(from tracks: [TikTokCaptionTrack], now: Date = Date()) async -> PostTranscript? {
+        let usable = tracks.filter { ($0.format ?? "webvtt") == "webvtt" }
+        guard let track = usable.first(where: { $0.source?.uppercased() == "ASR" }) ?? usable.first else {
+            return tracks.isEmpty ? PostTranscript(lines: [], language: nil, fetchedAt: now) : nil
+        }
+        guard let host = track.url.host?.lowercased(), host.hasSuffix("tiktokcdn.com") || host.hasSuffix("tiktokcdn-us.com") || host.hasSuffix("tiktok.com") else { return nil }
+        var request = URLRequest(url: track.url)
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("https://www.tiktok.com/", forHTTPHeaderField: "Referer")
+        let session = session(timeout: 15)
+        defer { session.finishTasksAndInvalidate() }
+        guard let (data, response) = try? await session.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200, data.count < 2_000_000,
+              let text = String(data: data, encoding: .utf8) else { return nil }
+        let lines = parseWebVTT(text)
+        guard !lines.isEmpty || text.hasPrefix("WEBVTT") else { return nil }
+        return PostTranscript(lines: lines, language: track.language, fetchedAt: now)
+    }
+
+    /// Reads WebVTT cues ("00:00:01.501 --> 00:00:04.881" then text). Tags and cue settings are dropped.
+    static func parseWebVTT(_ text: String) -> [TranscriptLine] {
+        func seconds(_ raw: Substring) -> Double? {
+            let parts = raw.split(separator: ":").map { Double($0.replacingOccurrences(of: ",", with: ".")) }
+            guard !parts.isEmpty, parts.allSatisfy({ $0 != nil }) else { return nil }
+            return parts.compactMap { $0 }.reduce(0) { $0 * 60 + $1 }
+        }
+        var lines: [TranscriptLine] = []
+        let blocks = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n\n")
+        for block in blocks {
+            let rows = block.split(separator: "\n", omittingEmptySubsequences: true)
+            guard let timeIndex = rows.firstIndex(where: { $0.contains("-->") }) else { continue }
+            let times = rows[timeIndex].components(separatedBy: "-->")
+            guard times.count == 2,
+                  let start = seconds(Substring(times[0].trimmingCharacters(in: .whitespaces))),
+                  let end = seconds(Substring(times[1].trimmingCharacters(in: .whitespaces)).split(separator: " ").first ?? "") else { continue }
+            let body = rows[(timeIndex + 1)...].joined(separator: " ")
+                .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+                .replacingOccurrences(of: "&amp;", with: "&").replacingOccurrences(of: "&lt;", with: "<")
+                .replacingOccurrences(of: "&gt;", with: ">").replacingOccurrences(of: "&#39;", with: "'")
+                .replacingOccurrences(of: "&quot;", with: "\"")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !body.isEmpty, end >= start { lines.append(TranscriptLine(start: start, end: end, text: body)) }
+        }
+        return lines.sorted { $0.start < $1.start }
+    }
+
+    /// Views are required; the other counts stay nil when TikTok leaves them out. Prefers `statsV2`,
+    /// which carries exact counts as strings, over `stats`.
+    static func publicStats(_ item: [String: Any], readAt: Date) -> TikTokPublicStats? {
+        let v2 = item["statsV2"] as? [String: Any] ?? [:]
+        let v1 = item["stats"] as? [String: Any] ?? [:]
+        func pick(_ key: String) -> Int? { count(v2[key]) ?? count(v1[key]) }
+        guard let views = pick("playCount") else { return nil }
+        return TikTokPublicStats(views: views, likes: pick("diggCount"), comments: pick("commentCount"),
+                                 shares: pick("shareCount"), saves: pick("collectCount"), readAt: readAt)
+    }
+
+    /// A non-negative whole number from JSON that may be a number or a string.
+    static func count(_ raw: Any?) -> Int? {
+        switch raw {
+        case let n as Int: return n >= 0 ? n : nil
+        case let d as Double: return d >= 0 && d.isFinite ? Int(d) : nil
+        case let s as String: return Int(s.trimmingCharacters(in: .whitespaces)).flatMap { $0 >= 0 ? $0 : nil }
+        default: return nil
+        }
     }
 
     private static func httpsURL(_ raw: String) -> URL? {
